@@ -10,6 +10,7 @@ from .models import ResolverResult, TokenUsage
 
 _langfuse = None
 _langfuse_checked = False
+_TraceContext = None
 
 
 def _get_langfuse():
@@ -20,6 +21,9 @@ def _get_langfuse():
     _langfuse_checked = True
     try:
         from langfuse import Langfuse
+        from langfuse.types import TraceContext as _TC
+        global _TraceContext
+        _TraceContext = _TC
         lf = Langfuse()
         if lf._tracing_enabled:
             _langfuse = lf
@@ -146,9 +150,9 @@ class LLMResolver:
             if lf and trace_id:
                 try:
                     with lf.start_as_current_observation(
-                        trace_id=trace_id,
+                        trace_context=_TraceContext(trace_id=trace_id),
                         name=f"llm-call-{i+1}",
-                        type="generation",
+                        as_type="generation",
                         model=self.model,
                         input=query if i == 0 else messages[-1].get("content", "")[:200] if messages else "",
                         output=response.content or "",
@@ -242,7 +246,7 @@ class LLMResolver:
         if lf and trace_id:
             try:
                 with lf.start_as_current_observation(
-                    trace_id=trace_id,
+                    trace_context=_TraceContext(trace_id=trace_id),
                     name="resolve",
                     input=query,
                     output=f"{geometry.geom_type} ({len(steps)} steps, {usage.total_tokens} tokens)",
