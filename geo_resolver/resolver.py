@@ -154,8 +154,8 @@ class LLMResolver:
                         name=f"llm-call-{i+1}",
                         as_type="generation",
                         model=self.model,
-                        input=query if i == 0 else messages[-1].get("content", "")[:200] if messages else "",
-                        output=response.content or "",
+                        input=None,
+                        output=None,
                         metadata={
                             "latency_s": round(iter_latency, 2),
                             "iteration": i + 1,
@@ -248,7 +248,7 @@ class LLMResolver:
                 with lf.start_as_current_observation(
                     trace_context=_TraceContext(trace_id=trace_id),
                     name="resolve",
-                    input=query,
+                    input=None,
                     output=f"{geometry.geom_type} ({len(steps)} steps, {usage.total_tokens} tokens)",
                     metadata={
                         "model": self.model,
@@ -367,7 +367,7 @@ class GeoResolver:
                 if result is not None:
                     return result
             except Exception:
-                logger.debug("Direct resolve failed for '%s', falling back to LLM", query)
+                logger.debug("Direct lookup missed")
 
         if self._llm is None:
             raise ValueError("Query requires LLM but no model configured")

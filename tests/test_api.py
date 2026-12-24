@@ -68,3 +68,17 @@ def test_resolve_stream(client, mock_resolver):
     # SSE response should contain event data
     text = resp.text
     assert "event:" in text or "data:" in text
+
+
+def test_aggregate_only(monkeypatch, tmp_path):
+    import threading
+    from geo_resolver.api import usage_tracker as tracker
+    monkeypatch.setattr(tracker, '_local', threading.local())
+    monkeypatch.setattr(tracker, '_DB_PATH', str(tmp_path / 'usage.db'))
+    monkeypatch.delenv('GEO_RESOLVER_RECORD_QUERIES', raising=False)
+    tracker.log_request('private location', error='private location')
+    assert tracker._get_conn().execute('SELECT query,error FROM requests').fetchone() == ('', 'failed')
+    monkeypatch.setenv('GEO_RESOLVER_RECORD_QUERIES', '1')
+    tracker.log_request('private location')
+    stats = tracker.get_stats()
+    assert stats['total_requests'] == 2 and 'private location' not in str(stats)

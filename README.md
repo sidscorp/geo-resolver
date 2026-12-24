@@ -117,3 +117,12 @@ pytest
 ## License
 
 [MIT](LICENSE)
+
+### Usage privacy
+
+`/api/usage` returns aggregates only. Application logs and resolver traces omit raw queries;
+LLM requests still send prompts to your configured provider, whose retention policy applies.
+SQLite query recording requires `GEO_RESOLVER_RECORD_QUERIES=1`; records older than
+30 days are removed on the next write. To purge legacy records, stop the service,
+run `DELETE FROM requests; VACUUM;` in the configured usage database, and apply your
+retention policy separately to backups, historical logs and trace stores.

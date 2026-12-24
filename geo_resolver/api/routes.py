@@ -27,7 +27,6 @@ def health():
 
 @router.post("/resolve", response_model=ResolveResponse)
 def resolve(req: ResolveRequest):
-    logger.info("Resolve request: %s", req.query)
     t0 = time.monotonic()
     if not _resolve_semaphore.acquire(timeout=5):
         raise HTTPException(status_code=429, detail="Too many concurrent requests, try again shortly")
@@ -37,19 +36,19 @@ def resolve(req: ResolveRequest):
     except HTTPException:
         raise
     except Exception as exc:
-        logger.exception("Resolve failed for query: %s", req.query)
+        logger.error("Resolve failed: %s", type(exc).__name__)
         log_request(
             query=req.query, mode=req.mode,
             latency_s=time.monotonic() - t0,
-            status="error", error=str(exc),
+            status="error", error=type(exc).__name__,
         )
         raise HTTPException(status_code=500, detail="Internal server error")
     finally:
         _resolve_semaphore.release()
     latency = time.monotonic() - t0
     logger.info(
-        "Resolve complete: query=%r area_km2=%.1f steps=%d latency=%.2fs",
-        req.query, result.area_km2, len(result.steps), latency,
+        "Resolve complete: area_km2=%.1f steps=%d latency=%.2fs",
+        result.area_km2, len(result.steps), latency,
     )
     simplified = result.geometry.simplify(req.simplify_tolerance, preserve_topology=True)
     geojson = {
@@ -130,10 +129,10 @@ async def resolve_stream(req: ResolveRequest):
                 "usage": usage_data,
             }))
         except Exception as exc:
-            logger.exception("Streaming resolve failed for query: %s", req.query)
+            logger.error("Stream failed: %s", type(exc).__name__)
             log_request(
                 query=req.query, mode=req.mode,
-                status="error", error=str(exc),
+                status="error", error=type(exc).__name__,
             )
             loop.call_soon_threadsafe(q.put_nowait, ("error", "Internal server error"))
         finally:

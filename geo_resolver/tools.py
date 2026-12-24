@@ -331,7 +331,7 @@ class ToolExecutor:
             else:
                 return json.dumps({"error": f"Unknown tool: {name}"})
         except Exception as e:
-            logger.warning("Tool %s failed with args %s: %s", name, args, e, exc_info=True)
+            logger.warning("Tool failed: %s", type(e).__name__)
             return json.dumps({"error": str(e)})
 
     def _format_search_results(self, items: list, add_buffer_hint: bool = False) -> str:
