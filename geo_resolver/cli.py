@@ -25,7 +25,12 @@ def _cmd_resolve(args):
     with backend as resolver:
         result = resolver.resolve(
             args.query,
-            mode=args.mode,
+            mode=args.mode or "llm",
+            **{
+                k: v
+                for k, v in vars(args).items()
+                if k in ("policy", "strict", "context", "selection") and v is not None
+            },
             **({} if args.endpoint else dict(max_iterations=args.max_iterations)),
         )
 
@@ -69,7 +74,7 @@ def _cmd_download_data(args):
     import logging
 
     logging.basicConfig(level=logging.INFO, format="%(message)s")
-    from .data.download import download, THEMES
+    from .data.download import download
 
     themes = args.theme if args.theme else None
     download(themes, release=args.release)
@@ -104,6 +109,10 @@ def build_parser() -> argparse.ArgumentParser:
     resolve_parser.add_argument(
         "--pretty", action="store_true", help="Pretty-print JSON output"
     )
+    resolve_parser.add_argument("--policy", choices=["full", "primary"])
+    resolve_parser.add_argument("--strict", action="store_true", default=None)
+    resolve_parser.add_argument("--context")
+    resolve_parser.add_argument("--selection", nargs=2, metavar=("SOURCE", "ID"))
     resolve_parser.add_argument("--model", default=None, help="LLM model name")
     resolve_parser.add_argument("--api-key", default=None, help="LLM API key")
     resolve_parser.add_argument("--base-url", default=None, help="LLM API base URL")
@@ -195,6 +204,32 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main():
+    from .errors import Ambiguous, NoMatch
+    from .remote import ServiceError
+
+    try:
+        return _main()
+    except (
+        NoMatch,
+        Ambiguous,
+        ServiceError,
+        TimeoutError,
+        ValueError,
+        FileNotFoundError,
+    ) as e:
+        print(
+            json.dumps(
+                dict(
+                    code=getattr(e, "code", type(e).__name__),
+                    candidates=getattr(e, "candidates", []),
+                )
+            ),
+            file=sys.stderr,
+        )
+        sys.exit(2)
+
+
+def _main():
     from dotenv import load_dotenv
 
     load_dotenv()

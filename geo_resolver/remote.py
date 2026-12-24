@@ -98,6 +98,7 @@ class RemoteGeoResolver(BatchMixin):
             query=query,
             geometry=shape(feature["geometry"]),
             steps=data["steps"],
+            model=data.get("model"),
             usage=TokenUsage(**(data["usage"] or {})),
             provenance=props.get("provenance", {}),
             dataset=props.get("dataset", {}),

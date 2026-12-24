@@ -468,7 +468,15 @@ class ToolExecutor:
                 return json.dumps({"error": f"Unknown tool: {name}"})
         except Exception as e:
             logger.warning("Tool failed: %s", type(e).__name__)
-            return json.dumps({"error": str(e)})
+            if hasattr(e, "code"):
+                return json.dumps({"error": e.code})
+            return json.dumps(
+                {
+                    "error": str(e)
+                    if isinstance(e, (ValueError, TypeError))
+                    else "Tool unavailable"
+                }
+            )
 
     def _format_search_results(self, items: list, add_buffer_hint: bool = False) -> str:
         results = []

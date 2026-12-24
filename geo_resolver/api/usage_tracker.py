@@ -4,7 +4,6 @@ import os
 import sqlite3
 import threading
 import time
-from contextlib import contextmanager
 
 _DB_PATH = os.environ.get(
     "GEO_RESOLVER_USAGE_DB",
@@ -53,16 +52,25 @@ def log_request(
     conn = _get_conn()
     if os.getenv("GEO_RESOLVER_RECORD_QUERIES") != "1":
         query = ""
-    conn.execute("DELETE FROM requests WHERE timestamp < ?", (time.time() - 30 * 86400,))
+    conn.execute(
+        "DELETE FROM requests WHERE timestamp < ?", (time.time() - 30 * 86400,)
+    )
     conn.execute(
         """INSERT INTO requests
            (timestamp, query, mode, model, prompt_tokens, completion_tokens,
             total_tokens, latency_s, status, error)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         (
-            time.time(), query, mode, model,
-            prompt_tokens, completion_tokens, total_tokens,
-            latency_s, status, "failed" if error else None,
+            time.time(),
+            query,
+            mode,
+            model,
+            prompt_tokens,
+            completion_tokens,
+            total_tokens,
+            latency_s,
+            status,
+            "failed" if error else None,
         ),
     )
     conn.commit()
@@ -104,8 +112,5 @@ def get_stats(days: int = 30) -> dict:
         "total_tokens": row[3] or 0,
         "avg_latency_s": round(row[4], 2) if row[4] else 0,
         "errors": row[5] or 0,
-        "daily": [
-            {"date": d[0], "requests": d[1], "tokens": d[2] or 0}
-            for d in daily
-        ],
+        "daily": [{"date": d[0], "requests": d[1], "tokens": d[2] or 0} for d in daily],
     }

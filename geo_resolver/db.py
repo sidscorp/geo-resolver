@@ -113,7 +113,7 @@ class PlaceDB(Relations):
             """
             SELECT subtype, country, region
             FROM divisions
-            WHERE (name = $ctx OR name_en = $ctx)
+            WHERE (lower(name) = lower($ctx) OR lower(name_en) = lower($ctx))
             AND subtype IN ('country', 'region')
             ORDER BY CASE subtype WHEN 'region' THEN 0 ELSE 1 END
             LIMIT 1
@@ -136,7 +136,7 @@ class PlaceDB(Relations):
 
         Looks up the context in the divisions table, retrieves the
         corresponding area geometry, and returns its WKB bytes.
-        Results are cached for the lifetime of this PlaceDB instance.
+        Results use the configured entity cache.
         """
         row = _fetch(
             self.con,
@@ -144,7 +144,7 @@ class PlaceDB(Relations):
             SELECT a.geom_wkb
             FROM divisions d
             JOIN division_areas a ON a.division_id = d.id
-            WHERE (d.name = $ctx OR d.name_en = $ctx)
+            WHERE (lower(d.name) = lower($ctx) OR lower(d.name_en) = lower($ctx))
             ORDER BY CASE d.subtype
                 WHEN 'locality' THEN 0 WHEN 'localadmin' THEN 1
                 WHEN 'county' THEN 2 WHEN 'region' THEN 3

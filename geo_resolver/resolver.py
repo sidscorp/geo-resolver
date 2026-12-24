@@ -409,6 +409,8 @@ class GeoResolver(BatchMixin):
         max_iterations=20,
         **options,
     ):
+        if mode is not None and mode not in ("direct", "llm", "auto"):
+            raise ValueError(f"Unknown mode: {mode!r}")
         dataset = getattr(self.db, "dataset", {})
         key = (
             dataset.get("fingerprint") if isinstance(dataset, dict) else None,

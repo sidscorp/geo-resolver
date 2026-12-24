@@ -1,6 +1,7 @@
 import json
 from shapely.geometry import shape, mapping, Point
-from shapely.ops import transform
+from shapely import transform
+import numpy as np
 
 
 def parquet(features, path):
@@ -61,7 +62,9 @@ def cells(geom, system, level, cap=10000):
         x, y, X, Y = poly.bounds
         crossing = X - x > 180
         if crossing:
-            poly = transform(lambda x, y: (x % 360, y), poly)
+            poly = transform(
+                poly, lambda xy: np.column_stack((xy[:, 0] % 360, xy[:, 1]))
+            )
             x, y, X, Y = poly.bounds
         if not poly.is_valid or X - x > 180:
             raise ValueError("Unsupported polygon")
@@ -75,7 +78,15 @@ def cells(geom, system, level, cap=10000):
             ids.update(
                 h3.geo_to_cells(
                     mapping(
-                        transform(lambda x, y: (x - 360 if x > 180 else x, y), poly)
+                        transform(
+                            poly,
+                            lambda xy: np.column_stack(
+                                (
+                                    np.where(xy[:, 0] > 180, xy[:, 0] - 360, xy[:, 0]),
+                                    xy[:, 1],
+                                )
+                            ),
+                        )
                     ),
                     level,
                 )

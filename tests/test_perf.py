@@ -59,3 +59,26 @@ def test_parallel(tmp_db):
             return results, e.nodes
 
         assert run(1) == run(3)
+
+
+def test_expiry_and_failures(tmp_db):
+    import pytest
+    from geo_resolver.errors import NoMatch
+
+    with (
+        GeoResolver(tmp_db, mode="direct", cache_size=2, cache_ttl=1) as r,
+        patch("geo_resolver.cache.monotonic", return_value=0) as clock,
+        patch.object(r, "_resolve", wraps=r._resolve) as fn,
+    ):
+        r.resolve("California")
+        r.resolve("California")
+        assert fn.call_count == 1
+        with pytest.raises(ValueError):
+            r.resolve("California", mode="")
+        clock.return_value = 2
+        r.resolve("California")
+        assert fn.call_count == 2
+        for _ in range(2):
+            with pytest.raises(NoMatch):
+                r.resolve("Not here")
+        assert fn.call_count == 4

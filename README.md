@@ -52,14 +52,14 @@ with GeoResolver(model="gpt-4o") as resolver:
 
 # Direct mode — fast entity lookup, no LLM needed
 with GeoResolver(mode="direct") as resolver:
-    result = resolver.resolve("Lake Tahoe", mode="direct")
-    result.save("tahoe.geojson")
+    result = resolver.resolve("California", mode="direct")
+    result.save("california.geojson")
 ```
 
 ### CLI
 
 ```bash
-# LLM mode (default)
+# LLM mode (default); install .[openai], set OPENAI_API_KEY and GEO_RESOLVER_MODEL=gpt-4o
 geo-resolve resolve "Northern California" --output norcal.geojson --pretty
 
 # Direct mode (no LLM, instant)
@@ -81,7 +81,7 @@ geo-resolve resolve "Manhattan excluding Central Park" --mode auto
 
 | Environment Variable | Description | Default |
 |---|---|---|
-| `GEO_RESOLVER_MODEL` | LLM model identifier (e.g. `openai/gpt-4o`) | *(required)* |
+| `GEO_RESOLVER_MODEL` | LLM model identifier (e.g. `openai/gpt-4o`) | *(required for LLM mode)* |
 | `GEO_RESOLVER_API_KEY` | API key for the LLM provider | — |
 | `GEO_RESOLVER_BASE_URL` | Base URL for the LLM API | — |
 | `GEO_RESOLVER_DATA_DIR` | Path to DuckDB data directory | `~/.geo-resolver/data` |
@@ -92,7 +92,7 @@ geo-resolve resolve "Manhattan excluding Central Park" --mode auto
 Install with API dependencies:
 
 ```bash
-pip install geo-resolver[api]
+pip install ".[api]"
 ```
 
 Start the server:
@@ -171,6 +171,7 @@ Extents above 30° after longitude unwrapping, pole crossings and radii above
 
 Use `resolver.resolve('Georgia', mode='direct', context='US', strict=True,
 candidate_limit=5)` or `selection=('division', id)` within the candidate window.
+CLI equivalents: `--strict`, `--context US`, `--selection division ID` and `--policy primary`.
 Strict selection raises `Ambiguous` for two exact names or scores within two
 points. Rankings are heuristics, not probabilities. Inspect `.alternatives`;
 `.provenance` includes only selected inputs. Use `geo_resolver.models.replay(tree,

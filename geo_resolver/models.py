@@ -1,7 +1,7 @@
 from dataclasses import dataclass, field
 from functools import cached_property
 import json
-from shapely.geometry import shape, mapping
+from shapely.geometry import mapping
 from shapely import Geometry
 from pyproj import Geod
 

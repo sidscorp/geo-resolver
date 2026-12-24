@@ -1,4 +1,4 @@
-from shapely.geometry import shape, mapping
+from shapely.geometry import mapping
 from shapely import from_wkb
 from .errors import NoMatch
 from .models import FeatureSet

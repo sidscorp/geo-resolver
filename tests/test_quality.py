@@ -62,9 +62,12 @@ def test_quality_v1(tmp_db):
             samples.append(1000 * (time.perf_counter() - start))
             metrics = check(result.geometry, expected)
             assert result.source_ids == ids
-            if len(ids)>1:
+            if len(ids) > 1:
                 from geo_resolver.models import replay
-                assert replay(result.provenance,lambda source,id:{"d1":ca,"d5":sf}[id]).equals(expected)
+
+                assert replay(
+                    result.provenance, lambda source, id: {"d1": ca, "d5": sf}[id]
+                ).equals(expected)
             metrics.update(query=query, ids=ids, tokens=result.usage.total_tokens)
             if "PRICE_PER_MILLION" in os.environ:
                 metrics["cost"] = (

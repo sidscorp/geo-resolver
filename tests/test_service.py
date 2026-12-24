@@ -109,3 +109,63 @@ def test_mcp(tmp_db):
             assert (await call("geometry", handle=data["handle"]))["chunk"]
 
     asyncio.run(check())
+
+
+def test_stream_disconnect(monkeypatch):
+    from geo_resolver.api import routes
+    import threading
+
+    stop = threading.Event()
+    released = threading.Event()
+
+    def fake(req, step):
+        step({"progress": 1})
+        assert stop.wait(2)
+        try:
+            step({"progress": 2})
+        except TimeoutError:
+            released.set()
+            raise
+
+    monkeypatch.setattr(routes, "run", fake)
+    capacity = threading.BoundedSemaphore(1)
+    monkeypatch.setattr(routes, "_resolve_semaphore", capacity)
+
+    async def check():
+        response = await routes.resolve_stream(routes.ResolveRequest(query="test"))
+        assert (await anext(response.body_iterator))["event"] == "step"
+        await response.body_iterator.aclose()
+        stop.set()
+        assert await asyncio.to_thread(capacity.acquire, True, 2)
+        assert released.is_set()
+
+    asyncio.run(check())
+
+
+def test_spatial_http(tmp_db):
+    with (
+        GeoResolver(tmp_db, mode="direct") as r,
+        patch("geo_resolver.api.routes.get_resolver", return_value=r),
+        TestClient(app) as c,
+    ):
+        assert c.get("/v1/api/ready").status_code == 200
+        assert c.post(
+            "/v1/api/batch", json={"queries": ["California", "California", None]}
+        ).json()[1]["duplicate"]
+        params = {"source_id": "d5", "category": "park"}
+        data = c.post(
+            "/v1/api/collection", json={"method": "within", "params": params}
+        ).json()
+        assert data == json.loads(json.dumps(r.collection("within", **params).geojson))
+        assert (
+            c.post(
+                "/v1/api/corridor",
+                json={
+                    "distance_km": 1,
+                    "alias": "I-95",
+                    "start": [0, 0],
+                    "end": [1, 1],
+                },
+            ).json()["detail"]
+            == "unsupported_route"
+        )

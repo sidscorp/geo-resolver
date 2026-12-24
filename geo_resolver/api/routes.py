@@ -78,6 +78,7 @@ def payload(result, tolerance):
         )
     return dict(
         query=result.query,
+        model=result.model,
         geojson=geojson,
         bounds=list(result.bounds),
         area_km2=result.area_km2,
@@ -125,7 +126,13 @@ async def submit(fn, *args):
         finally:
             _resolve_semaphore.release()
 
-    return asyncio.get_running_loop().run_in_executor(None, worker)
+    try:
+        future = asyncio.get_running_loop().run_in_executor(None, worker)
+    except Exception:
+        _resolve_semaphore.release()
+        raise
+    future.add_done_callback(lambda f: None if f.cancelled() else f.exception())
+    return future
 
 
 def timeout():
