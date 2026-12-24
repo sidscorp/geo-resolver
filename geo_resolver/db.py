@@ -36,6 +36,11 @@ _VALID_FEATURE_TABLES = frozenset(
 _VALID_COLUMNS = frozenset({"class", "subtype", "category"})
 
 
+def _has_non_ascii(text: str) -> bool:
+    """True if *text* contains any codepoint above ASCII."""
+    return any(ch > "\x7f" for ch in text)
+
+
 def _fetch(connection, sql, params=None, *, one=False):
     cursor = connection.cursor()
     try:
@@ -107,18 +112,24 @@ class PlaceDB(Relations):
             return "(norm=lower(nfc_normalize($exact_name)) OR norm_en=lower(nfc_normalize($exact_name)))"
         return "(lower(nfc_normalize(name))=lower(nfc_normalize($exact_name)) OR lower(nfc_normalize(name_en))=lower(nfc_normalize($exact_name)))"
 
-    def exact_fast(self, table):
-        """Indexed raw-equality predicate for legacy tables, or None.
+    def exact_probe(self, table):
+        """Builtin-only exact probe for legacy tables, or None for schema-2.
 
-        Schema-2 tables already probe the indexed norm/norm_en columns in a
-        single query, so they need no fast path. Legacy tables have plain ART
-        indexes on name/name_en; raw equality can use them, while the computed
-        lower(nfc_normalize(...)) form must evaluate the normalization per row
-        and degrades to a full scan on large tables.
+        Legacy tables carry ART indexes on the raw name/name_en columns, so
+        raw equality is index-friendly; lower() equality is folded into the
+        same vectorized scan to also catch case variants in one pass. The
+        probe deliberately avoids nfc_normalize, which costs per-row function
+        calls on every row and cannot match anything the raw/lower forms miss
+        for ASCII queries. Returns None for schema-2 tables, whose indexed
+        norm/norm_en columns already answer the exact stage.
         """
         if table in self.normalized:
             return None
-        return "(name = $exact_name OR name_en = $exact_name)"
+        return (
+            "(name = $exact_name OR name_en = $exact_name "
+            "OR lower(name) = lower($exact_name) "
+            "OR lower(name_en) = lower($exact_name))"
+        )
 
     def _resolve_context(self, context: str) -> tuple[str | None, str | None]:
         row = _fetch(
@@ -245,18 +256,21 @@ class PlaceDB(Relations):
         limit: int = 5,
     ) -> list[Place]:
         """Search administrative divisions by name, with optional type and context filters."""
-        # Legacy tables: probe the indexed raw-equality fast path first and
-        # only pay for the computed per-row normalization when nothing matches
-        # exactly. Canonically-cased queries therefore never scan.
-        fast_cond = self.exact_fast("divisions")
+        # Legacy tables: a single builtin-only probe (indexed raw equality plus
+        # vectorized case folding) answers exact and case-variant queries
+        # without per-row nfc normalization. The computed normalized form only
+        # runs for non-ASCII queries the probe missed — for pure-ASCII queries
+        # it cannot match rows the probe missed — and the ILIKE substring scan
+        # stays the final fallback. Order, IDs and schema-2 behavior unchanged.
+        probe_cond = self.exact_probe("divisions")
         rows = (
             self._search_divisions(
-                name, place_type, context, limit, use_ilike=False, name_cond=fast_cond
+                name, place_type, context, limit, use_ilike=False, name_cond=probe_cond
             )
-            if fast_cond
+            if probe_cond
             else []
         )
-        if not rows:
+        if not rows and _has_non_ascii(name):
             rows = self._search_divisions(name, place_type, context, limit, use_ilike=False)
         if not rows:
             rows = self._search_divisions(
@@ -398,8 +412,8 @@ class PlaceDB(Relations):
 
         context_geom = self._resolve_context_geom(context) if context else None
 
-        # Same legacy fast-path staging as divisions (see search_places).
-        fast_cond = self.exact_fast(table)
+        # Same legacy probe staging as divisions (see search_places).
+        probe_cond = self.exact_probe(table)
         rows = (
             self._run_feature_query(
                 table,
@@ -409,12 +423,12 @@ class PlaceDB(Relations):
                 limit,
                 use_ilike=False,
                 context_geom_wkb=context_geom,
-                name_cond=fast_cond,
+                name_cond=probe_cond,
             )
-            if fast_cond
+            if probe_cond
             else []
         )
-        if not rows:
+        if not rows and _has_non_ascii(name):
             rows = self._run_feature_query(
                 table,
                 class_column,
@@ -595,16 +609,16 @@ class PlaceDB(Relations):
         if self.places_con is None:
             return []
 
-        # Same legacy fast-path staging as divisions (see search_places).
-        fast_cond = self.exact_fast("places")
+        # Same legacy probe staging as divisions (see search_places).
+        probe_cond = self.exact_probe("places")
         rows = (
             self._run_pois_query(
-                name, category, limit, use_ilike=False, context=context, name_cond=fast_cond
+                name, category, limit, use_ilike=False, context=context, name_cond=probe_cond
             )
-            if fast_cond
+            if probe_cond
             else []
         )
-        if not rows:
+        if not rows and _has_non_ascii(name):
             rows = self._run_pois_query(
                 name, category, limit, use_ilike=False, context=context
             )

@@ -1,10 +1,14 @@
 """Regression tests for the legacy-schema exact-lookup fast path.
 
 Legacy (schema 0) DuckDBs have no norm/norm_en columns but do carry ART
-indexes on the raw name/name_en columns. Exact searches therefore probe
-raw equality first (index-friendly, no per-row normalization) and only
-fall back to the computed lower(nfc_normalize(...)) form — and then to
-the ILIKE substring scan — when nothing matched exactly.
+indexes on the raw name/name_en columns. Exact searches therefore run a
+builtin-only probe — raw equality plus lower() case folding in one scan —
+and only fall back to the computed lower(nfc_normalize(...)) form for
+non-ASCII queries the probe missed (for pure-ASCII queries the computed
+form cannot match rows the probe missed), and then to the ILIKE substring
+scan. This keeps case-insensitive and Unicode-form matching, the substring
+fallback, result ordering and IDs, and schema-2 normalized-index behavior
+intact while avoiding per-row normalization scans.
 
 The fixtures here build tiny real DuckDB files with the same shapes and
 indexes as the production legacy databases, so ordering, IDs, Unicode
@@ -28,7 +32,11 @@ from geo_resolver.db import PlaceDB
 NFC_CAFE = "caf\u00e9"
 NFD_CAFE = "cafe\u0301"
 
-RAW_EXACT_PREDICATE = "(name = $exact_name OR name_en = $exact_name)"
+PROBE_PREDICATE = (
+    "(name = $exact_name OR name_en = $exact_name "
+    "OR lower(name) = lower($exact_name) "
+    "OR lower(name_en) = lower($exact_name))"
+)
 
 DIVISION_ROWS = [
     # id, name, name_en, subtype, country, region, parent, wikidata, population, prominence
@@ -172,10 +180,40 @@ def _build_schema2_divisions(directory: Path):
     con.close()
 
 
+def _build_unicode_only_divisions(directory: Path):
+    """Legacy divisions whose only café row is stored in decomposed (NFD)
+    form — composed queries must reach the computed nfc fallback."""
+    con = duckdb.connect(str(directory / "divisions.duckdb"))
+    con.execute(
+        """
+        CREATE TABLE divisions (
+            id VARCHAR, name VARCHAR, name_en VARCHAR, subtype VARCHAR,
+            country VARCHAR, region VARCHAR, population BIGINT, prominence BIGINT
+        )
+        """
+    )
+    con.execute(
+        "INSERT INTO divisions VALUES ('div-nfd-only', ?, NULL, 'locality', 'US', 'US-CA', 90, 4)",
+        [NFD_CAFE],
+    )
+    con.execute("CREATE TABLE division_areas (division_id VARCHAR, geom_wkb BLOB)")
+    _index(con, "divisions", ["name", "name_en"])
+    con.close()
+
+
 @pytest.fixture(scope="module")
 def legacy_db(tmp_path_factory):
     directory = tmp_path_factory.mktemp("legacy-data")
     _build_legacy_db(directory)
+    db = PlaceDB(str(directory))
+    yield db
+    db.close()
+
+
+@pytest.fixture(scope="module")
+def unicode_legacy_db(tmp_path_factory):
+    directory = tmp_path_factory.mktemp("legacy-unicode")
+    _build_unicode_only_divisions(directory)
     db = PlaceDB(str(directory))
     yield db
     db.close()
@@ -190,22 +228,22 @@ def schema2_db(tmp_path_factory):
     db.close()
 
 
-def test_legacy_uses_raw_predicate_and_schema2_uses_norm(legacy_db, schema2_db):
+def test_legacy_uses_probe_predicate_and_schema2_uses_norm(legacy_db, schema2_db):
     assert legacy_db.normalized == set()
-    assert legacy_db.exact_fast("divisions") == RAW_EXACT_PREDICATE
+    assert legacy_db.exact_probe("divisions") == PROBE_PREDICATE
     assert "nfc_normalize(name)" in legacy_db.exact("divisions")
 
     assert "divisions" in schema2_db.normalized
-    assert schema2_db.exact_fast("divisions") is None
+    assert schema2_db.exact_probe("divisions") is None
     assert "norm=" in schema2_db.exact("divisions")
 
 
-def test_legacy_raw_exact_lookup_is_attempted_first(legacy_db):
-    """A canonically-cased query matches raw equality and returns before the
-    computed normalized scan; case-variants are left to later stages (the
-    pre-branch exact stage also excluded them)."""
+def test_legacy_probe_matches_raw_first_then_case_variants(legacy_db):
+    """A canonically-cased query is answered by the builtin probe: raw-equal
+    rows rank first, case variants follow — the same set, in the same order,
+    that the old computed normalized stage returned for these rows."""
     places = legacy_db.search_places("California", limit=5)
-    assert [p.id for p in places] == ["div-ca", "div-ca-ky"]
+    assert [p.id for p in places] == ["div-ca", "div-ca-ky", "div-ca-alt"]
 
 
 def test_legacy_ordering_and_ids_match_previous_behavior(legacy_db):
@@ -215,6 +253,7 @@ def test_legacy_ordering_and_ids_match_previous_behavior(legacy_db):
     assert places[0].name == "California"
     assert places[0].subtype == "region"
     assert places[1].subtype == "locality"
+    assert places[1].id == "div-ca-ky"  # higher prominence than div-ca-alt
     # Geometry joined from division_areas for the region row.
     assert places[0].geometry is not None
     assert places[1].geometry is None  # no division_areas row for it
@@ -227,12 +266,34 @@ def test_legacy_case_insensitive_fallback_still_works(legacy_db):
     assert [p.id for p in places] == ["div-ca", "div-ca-ky", "div-ca-alt"]
 
 
-def test_legacy_unicode_composed_and_decomposed_fallback(legacy_db):
-    """Uppercase composed input misses raw equality for both stored forms;
-    the computed lower(nfc_normalize(...)) fallback must match both the
-    composed and the decomposed row."""
+def test_legacy_unicode_composed_and_decomposed_fallback(legacy_db, unicode_legacy_db):
+    """Uppercase composed input is answered by the probe's lower() equality
+    (the composed row); a composed query against decomposed-only data misses
+    the probe and must be caught by the computed nfc fallback."""
+    from unittest.mock import patch
+
     places = legacy_db.search_places("CAF\u00c9", limit=5)
-    assert [p.id for p in places] == ["div-cafe-nfc", "div-cafe-nfd"]
+    assert [p.id for p in places] == ["div-cafe-nfc"]
+
+    with patch.object(unicode_legacy_db, "exact", wraps=unicode_legacy_db.exact) as computed:
+        places = unicode_legacy_db.search_places("caf\u00e9", limit=5)
+        assert [p.id for p in places] == ["div-nfd-only"]
+        assert computed.call_count == 1  # probe missed: computed fallback ran
+
+
+def test_legacy_computed_fallback_skipped_for_ascii_queries(legacy_db):
+    """White-box: for pure-ASCII queries the computed normalized predicate is
+    never built (the probe is provably sufficient), while probe hits never
+    reach it either."""
+    from unittest.mock import patch
+
+    with patch.object(legacy_db, "exact", wraps=legacy_db.exact) as computed:
+        legacy_db.search_places("Eiffel Tower", limit=5)
+        assert computed.call_count == 0  # ASCII miss: probe then ILIKE only
+        legacy_db.search_places("California", limit=5)
+        assert computed.call_count == 0  # probe hit
+        legacy_db.search_places("CAF\u00c9", limit=5)
+        assert computed.call_count == 0  # non-ASCII but probe hit
 
 
 def test_legacy_decomposed_exact_form_matches_raw(legacy_db):
@@ -248,12 +309,18 @@ def test_legacy_substring_fallback_still_works(legacy_db):
     assert [p.id for p in places] == ["div-springfield"]
 
 
-def test_legacy_pois_raw_exact_then_fallback(legacy_db):
-    # Canonical casing: raw hits, case-variant excluded from the exact stage.
+def test_legacy_pois_probe_then_fallback(legacy_db):
+    # Canonical casing: raw-equal rows rank first; the case-variant row is
+    # caught by the probe's lower() equality, exactly as the old computed
+    # stage returned it.
     pois = legacy_db.search_pois("Eiffel Tower", limit=5)
-    assert [p.id for p in pois] == ["poi-eiffel", "poi-eiffel-vegas"]
+    assert [p.id for p in pois] == [
+        "poi-eiffel",
+        "poi-eiffel-vegas",
+        "poi-eiffel-typos",
+    ]
 
-    # Lowercase: computed fallback, confidence ordering preserved.
+    # Lowercase: same probe result, confidence ordering preserved.
     pois = legacy_db.search_pois("eiffel tower", limit=5)
     assert [p.id for p in pois] == [
         "poi-eiffel",
@@ -262,9 +329,9 @@ def test_legacy_pois_raw_exact_then_fallback(legacy_db):
     ]
 
 
-def test_legacy_features_raw_exact_then_fallback(legacy_db):
+def test_legacy_features_probe_then_fallback(legacy_db):
     water = legacy_db.search_water_features("Lake Tahoe", limit=5)
-    assert [f.id for f in water] == ["feat-tahoe"]
+    assert [f.id for f in water] == ["feat-tahoe", "feat-tahoe-alt"]
 
     water = legacy_db.search_water_features("lake tahoe", limit=5)
     assert [f.id for f in water] == ["feat-tahoe", "feat-tahoe-alt"]
@@ -301,7 +368,7 @@ def test_legacy_concurrent_searches_are_independent(legacy_db):
             errors.append(exc)
 
     jobs = [
-        ("California", ["div-ca", "div-ca-ky"]),
+        ("California", ["div-ca", "div-ca-ky", "div-ca-alt"]),
         ("california", ["div-ca", "div-ca-ky", "div-ca-alt"]),
         ("Springfield", ["div-springfield"]),
     ]
