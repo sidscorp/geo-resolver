@@ -2,7 +2,7 @@ import argparse
 import json
 import sys
 
-from . import __version__
+from . import __version__, RemoteGeoResolver
 from .resolver import GeoResolver
 
 
@@ -17,8 +17,9 @@ def _cmd_resolve(args):
     if args.data_dir:
         kwargs["data_dir"] = args.data_dir
 
-    with GeoResolver(mode=args.mode or "llm", **kwargs) as resolver:
-        result = resolver.resolve(args.query, mode=args.mode, max_iterations=args.max_iterations)
+    backend=RemoteGeoResolver(args.endpoint) if args.endpoint else GeoResolver(mode=args.mode or 'llm',**kwargs)
+    with backend as resolver:
+        result = resolver.resolve(args.query, mode=args.mode, **({} if args.endpoint else dict(max_iterations=args.max_iterations)))
 
     indent = 2 if args.pretty else None
     geojson_str = json.dumps(result.geojson, indent=indent)
@@ -118,6 +119,9 @@ def build_parser() -> argparse.ArgumentParser:
     reverse.add_argument("lat",type=float)
     reverse.add_argument("lon",type=float)
     reverse.add_argument("--data-dir")
+    mcp=subparsers.add_parser('mcp')
+    mcp.add_argument('--data-dir')
+    for sub in [mcp,resolve_parser,reverse]:sub.add_argument('--endpoint')
     return parser
 
 
@@ -132,8 +136,11 @@ def main():
         from .data.snapshot import pack,install
         info=pack(args.source,args.target,args.preset) if args.command=='pack' else install(args.source,args.target,args.checksum)
         print(json.dumps(info))
-    elif args.command=="reverse":
-        with GeoResolver(args.data_dir,mode="direct") as resolver:
+    elif args.command in ('reverse','mcp'):
+        with (RemoteGeoResolver(args.endpoint) if args.endpoint else GeoResolver(args.data_dir,mode='auto' if args.command=='mcp' else 'direct')) as resolver:
+            if args.command=='mcp':
+                from .mcp_server import server
+                return server(resolver).run()
             print(json.dumps(resolver.reverse_geocode(args.lat,args.lon)))
     elif args.command == "resolve":
         _cmd_resolve(args)

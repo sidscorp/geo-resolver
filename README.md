@@ -181,3 +181,30 @@ the same dataset. API GeoJSON properties include the tree for unsimplified resul
 POST `/api/reverse` with `lat` and `lon` return covering land divisions, most
 specific subtype first, then lowest ID, including edges. NoMatch includes ocean.
 Only out-of-range swaps can be detected. No model call is required.
+
+### Service v1 and clients
+
+Install `.[api]`, set `GEO_RESOLVER_DATA_DIR`, and run
+`uvicorn geo_resolver.api.main:app --host 127.0.0.1`. `/v1/api` aliases `/api`;
+see `/docs` for schemas. POST `/resolve` or `/resolve/stream` with JSON
+`{"query":"California","mode":"direct","simplify_tolerance":0}`. SSE sends
+`step` then `result` or `error` with a code. 409 means ambiguous, 429 busy or
+quota, 503 unavailable, 504 deadline. GET `/ready` checks local divisions.
+
+Before external exposure: require TLS and a nonempty `GEO_SERVICE_KEY` (Bearer,
+separate from model keys; absent means open), restrict CORS and request size,
+set `GEO_REQUESTS_PER_MINUTE` (global per process including probes, default unlimited),
+set `GEO_DEADLINE_SECONDS` (default 300), disable proxy buffering, and configure
+provider timeouts, budgets and global rate limits upstream. In-flight native calls
+can outlive a disconnect/deadline and retain one of three slots until they exit.
+Verify readiness and data attribution, then smoke-test direct and stream before rollout.
+
+With `.[remote]` and `GEO_SERVICE_KEY`, use `geo-resolve resolve California --mode direct
+--endpoint https://example.org` or `RemoteGeoResolver('https://example.org',timeout=60)`
+from `geo_resolver` as a context manager; pass `on_step=print` for SSE. First
+fixture polygon took ~29 ms in-process; excludes setup and network.
+
+With `.[mcp]`, configure `{"mcpServers":{"geo":{"command":"geo-resolve","args":["mcp"]}}}`.
+For remote add `--endpoint` and URL to args. `resolve` defaults to strict direct;
+read large results using `geometry(handle,offset)` until next_offset equals length.
+Handles are process-local (last eight, up to 16M characters each).
