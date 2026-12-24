@@ -10,6 +10,15 @@ _VALID_FEATURE_TABLES = frozenset({"land_features", "water_features", "land_use_
 _VALID_COLUMNS = frozenset({"class", "subtype", "category"})
 
 
+def _fetch(connection, sql, params=None, *, one=False):
+    cursor = connection.cursor()
+    try:
+        cursor.execute(sql, params)
+        return cursor.fetchone() if one else cursor.fetchall()
+    finally:
+        cursor.close()
+
+
 class PlaceDB:
     """Read-only interface to the Overture Maps DuckDB databases.
 
@@ -19,6 +28,7 @@ class PlaceDB:
     def __init__(self, data_dir: str):
         """Open database connections from *data_dir*."""
         self.data_dir = data_dir
+        self._context_geom_cache = {}
 
         db_path = os.path.join(data_dir, "divisions.duckdb")
         if not os.path.exists(db_path):
@@ -45,14 +55,14 @@ class PlaceDB:
             logger.info("Loaded places database")
 
     def _resolve_context(self, context: str) -> tuple[str | None, str | None]:
-        row = self.con.execute("""
+        row = _fetch(self.con, """
             SELECT subtype, country, region
             FROM divisions
             WHERE (name = $ctx OR name_en = $ctx)
             AND subtype IN ('country', 'region')
             ORDER BY CASE subtype WHEN 'region' THEN 0 ELSE 1 END
             LIMIT 1
-        """, {"ctx": context}).fetchone()
+        """, {"ctx": context}, one=True)
 
         if row is None:
             return None, None
@@ -75,7 +85,7 @@ class PlaceDB:
         if context in self._context_geom_cache:
             return self._context_geom_cache[context]
 
-        row = self.con.execute("""
+        row = _fetch(self.con, """
             SELECT a.geom_wkb
             FROM divisions d
             JOIN division_areas a ON a.division_id = d.id
@@ -86,7 +96,7 @@ class PlaceDB:
                 WHEN 'country' THEN 4 ELSE 5 END,
                 d.prominence DESC NULLS LAST
             LIMIT 1
-        """, {"ctx": context}).fetchone()
+        """, {"ctx": context}, one=True)
 
         result = bytes(row[0]) if row and row[0] else None
         self._context_geom_cache[context] = result
@@ -148,7 +158,7 @@ class PlaceDB:
                 LENGTH(COALESCE(name_en, name)) ASC
             LIMIT $limit
         """
-        return self.con.execute(query, params).fetchall()
+        return _fetch(self.con, query, params, one=False)
 
     def search_places(
         self,
@@ -165,11 +175,11 @@ class PlaceDB:
             return []
 
         matched_ids = [r[0] for r in rows]
-        geom_rows = self.con.execute("""
+        geom_rows = _fetch(self.con, """
             SELECT division_id, geom_wkb
             FROM division_areas
             WHERE division_id = ANY($ids)
-        """, {"ids": matched_ids}).fetchall()
+        """, {"ids": matched_ids}, one=False)
         geom_map = {}
         for div_id, geom_wkb_data in geom_rows:
             if geom_wkb_data is not None:
@@ -252,7 +262,7 @@ class PlaceDB:
                 LENGTH(COALESCE(name_en, name)) ASC
             LIMIT $limit
         """
-        return self.features_con.execute(query, params).fetchall()
+        return _fetch(self.features_con, query, params, one=False)
 
     def _search_feature_table(
         self,
@@ -392,7 +402,7 @@ class PlaceDB:
                 LENGTH(COALESCE(name_en, name)) ASC
             LIMIT $limit
         """
-        return self.places_con.execute(query, params).fetchall()
+        return _fetch(self.places_con, query, params, one=False)
 
     def search_pois(
         self, name: str, category: str | None = None, limit: int = 5,
@@ -439,7 +449,7 @@ class PlaceDB:
         """Return the smallest division containing the given point."""
         from shapely.geometry import Point as ShapelyPoint
         point_wkb = wkb.dumps(ShapelyPoint(lon, lat))
-        row = self.con.execute("""
+        row = _fetch(self.con, """
             SELECT d.id, COALESCE(d.name_en, d.name), d.subtype, d.country, d.region,
                    d.population, d.prominence
             FROM division_areas a
@@ -451,7 +461,7 @@ class PlaceDB:
                 WHEN 'county' THEN 4 WHEN 'region' THEN 5
                 WHEN 'country' THEN 6 ELSE 7 END
             LIMIT 1
-        """, {"pt": point_wkb}).fetchone()
+        """, {"pt": point_wkb}, one=True)
         if row is None:
             return None
         return Place(id=row[0], name=row[1], subtype=row[2], country=row[3],
@@ -459,9 +469,9 @@ class PlaceDB:
 
     def get_subtypes(self) -> list[str]:
         """Return all distinct division subtypes in the database."""
-        rows = self.con.execute(
+        rows = _fetch(self.con,
             "SELECT DISTINCT subtype FROM divisions ORDER BY subtype"
-        ).fetchall()
+        , one=False)
         return [r[0] for r in rows]
 
     def close(self):

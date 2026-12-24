@@ -1,10 +1,11 @@
+from typing import Literal
 from pydantic import BaseModel, Field
 
 
 class ResolveRequest(BaseModel):
-    query: str = Field(..., min_length=1, max_length=2000)
+    query: str = Field(..., min_length=1, max_length=2000, pattern=r"\S")
     simplify_tolerance: float = Field(0.001, ge=0, le=1)
-    mode: str | None = None  # "llm", "direct", "auto", or None for default
+    mode: Literal["llm", "direct", "auto"] | None = None  # "llm", "direct", "auto", or None for default
 
 
 class UsageResponse(BaseModel):

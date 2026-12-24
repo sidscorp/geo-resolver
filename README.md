@@ -126,3 +126,9 @@ SQLite query recording requires `GEO_RESOLVER_RECORD_QUERIES=1`; records older t
 30 days are removed on the next write. To purge legacy records, stop the service,
 run `DELETE FROM requests; VACUUM;` in the configured usage database, and apply your
 retention policy separately to backups, historical logs and trace stores.
+
+Blank queries and unsupported modes return 422. Unmatched or unfinalized
+queries raise `geo_resolver.errors.NoMatch` (HTTP 404 or SSE error code
+`no_match`), never a guessed largest candidate. Auto mode checks literal
+names before splitting operators. Explicit point distances replace default radii.
+Custom base URLs select OpenAI-compatible transport unless a provider is explicit.

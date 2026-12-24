@@ -1,3 +1,4 @@
+from .errors import NoMatch
 """Direct resolver — resolve geographic queries without an LLM.
 
 Searches all five data sources (divisions, land features, water features,
@@ -193,7 +194,7 @@ class DirectResolver:
     def __init__(self, db: PlaceDB):
         self.db = db
 
-    def resolve(self, query: str, on_step=None, verbose=False) -> ResolverResult:
+    def resolve(self, query: str, on_step=None, verbose=False, *, exact_only=False) -> ResolverResult:
         if not isinstance(query, str) or not query.strip():
             raise ValueError("query must be a non-empty string")
 
@@ -207,13 +208,19 @@ class DirectResolver:
 
         # Check for directional modifier
         dir_match = _DIRECTIONAL_RE.match(query.strip())
+        if exact_only or dir_match:
+            exact = self._search_all(query.strip(), _emit, steps, exact=True)
+            if exact:
+                return exact
+            if exact_only:
+                raise NoMatch("No exact match")
         if dir_match:
             direction = _DIRECTION_MAP[dir_match.group(1).lower()]
             entity_name = dir_match.group(2).strip()
             _emit({"type": "parse", "message": f"Parsed: {direction} of '{entity_name}'"})
             result = self._search_all(entity_name, _emit, steps)
             if result is None:
-                raise RuntimeError(f"Could not resolve '{entity_name}'")
+                raise NoMatch(f"Could not resolve '{entity_name}'")
             geom = spatial_ops.directional_subset(result.geometry, direction)
             _emit({"type": "spatial", "message": f"Applied directional_subset: {direction}"})
             return ResolverResult(query=query, geometry=geom, steps=steps)
@@ -224,9 +231,9 @@ class DirectResolver:
             distance_km = float(buf_match.group(1))
             entity_name = buf_match.group(2).strip()
             _emit({"type": "parse", "message": f"Parsed: {distance_km}km buffer around '{entity_name}'"})
-            result = self._search_all(entity_name, _emit, steps)
+            result = self._search_all(entity_name, _emit, steps, default_buffer=False)
             if result is None:
-                raise RuntimeError(f"Could not resolve '{entity_name}'")
+                raise NoMatch(f"Could not resolve '{entity_name}'")
             geom = spatial_ops.buffer_km(result.geometry, distance_km)
             _emit({"type": "spatial", "message": f"Applied buffer: {distance_km}km"})
             return ResolverResult(query=query, geometry=geom, steps=steps)
@@ -234,10 +241,10 @@ class DirectResolver:
         # Simple entity lookup
         result = self._search_all(query.strip(), _emit, steps)
         if result is None:
-            raise RuntimeError(f"Could not resolve '{query}' — no matching geometries found")
+            raise NoMatch(f"Could not resolve '{query}' — no matching geometries found")
         return result
 
-    def _search_all(self, name, _emit, steps=None) -> ResolverResult | None:
+    def _search_all(self, name, _emit, steps=None, *, exact=False, default_buffer=True) -> ResolverResult | None:
         """Search all sources, rank, return best as ResolverResult."""
         if steps is None:
             steps = []
@@ -284,6 +291,8 @@ class DirectResolver:
         if pois:
             _emit({"type": "search", "message": f"Searched POIs: {len(pois)} results"})
 
+        if exact:
+            candidates = [c for c in candidates if c[1].name.casefold() == name.casefold()]
         if not candidates:
             _emit({"type": "search", "message": f"No results found for '{name}'"})
             return None
@@ -295,7 +304,7 @@ class DirectResolver:
 
         geom = best.geometry
         # Buffer points
-        if isinstance(best, Feature) and best.is_point:
+        if default_buffer and isinstance(best, Feature) and best.is_point:
             buffer_km_val = POI_BUFFER_KM.get(best.feature_class, 0.3)
             geom = spatial_ops.buffer_km(geom, buffer_km_val)
             _emit({"type": "spatial", "message": f"Buffered point by {buffer_km_val}km"})

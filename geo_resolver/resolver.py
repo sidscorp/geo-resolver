@@ -1,3 +1,5 @@
+import re
+from .errors import NoMatch
 import importlib.resources
 import json
 import logging
@@ -219,25 +221,13 @@ class LLMResolver:
                     "role": "user",
                     "content": (
                         "You must call finalize with a geometry_id. "
-                        "If you found any place with geometry, finalize it. "
+                        "Only finalize an answer that satisfies the entire query. "
                         "If not, try searching with different terms or without filters."
                     ),
                 })
 
         if executor.final_id is None:
-            if executor.geometries:
-                executor.final_id = max(
-                    executor.geometries,
-                    key=lambda gid: executor.geometries[gid].area,
-                )
-                logger.warning(
-                    "No finalize call for query '%s', using largest geometry %s as fallback",
-                    query, executor.final_id,
-                )
-            else:
-                raise RuntimeError(
-                    f"Could not resolve '{query}' — no matching geometries found"
-                )
+            raise NoMatch("Could not resolve — no matching geometries finalized")
 
         geometry = executor.geometries[executor.final_id]
         total_latency = time.monotonic() - resolve_start
@@ -309,21 +299,15 @@ class GeoResolver:
 
         if adapter is not None:
             self._llm = LLMResolver(self.db, adapter=adapter)
-        elif provider is not None:
+        elif provider or client is not None or model or (resolved_model and mode != "direct"):
             from .providers import get_adapter
+            endpoint = base_url or os.getenv("GEO_RESOLVER_BASE_URL")
             built_adapter = get_adapter(
-                resolved_model or "",
-                provider=provider,
-                api_key=api_key,
-                base_url=base_url,
-                **provider_kwargs,
+                resolved_model or "", provider=provider or ("openai" if endpoint else None),
+                client=client, api_key=api_key or os.getenv("GEO_RESOLVER_API_KEY"),
+                base_url=endpoint, **provider_kwargs,
             )
             self._llm = LLMResolver(self.db, adapter=built_adapter)
-        elif resolved_model or client:
-            self._llm = LLMResolver(
-                self.db, model=resolved_model, client=client,
-                api_key=api_key, base_url=base_url,
-            )
 
         # Direct resolver (always available)
         try:
@@ -337,7 +321,11 @@ class GeoResolver:
         return self._llm.model if self._llm else None
 
     def resolve(self, query, mode=None, on_step=None, verbose=False, max_iterations=20):
-        mode = mode or self.default_mode
+        mode = self.default_mode if mode is None else mode
+        if not isinstance(query, str) or not query.strip():
+            raise ValueError("query must be a non-empty string")
+        if len(query) > 2000:
+            raise ValueError("query exceeds 2000 characters")
         if mode == "direct":
             if self._direct is None:
                 raise ValueError("Direct resolver not available — direct_resolver module not found")
@@ -359,15 +347,16 @@ class GeoResolver:
             "north of", "south of", "east of", "west of",
         ]
         query_lower = query.lower()
-        needs_llm = any(kw in query_lower for kw in spatial_keywords)
+        needs_llm = any(re.search(r"\b" + kw + r"\b", query_lower) for kw in spatial_keywords)
 
-        if not needs_llm and self._direct is not None:
+        if self._direct is not None:
             try:
-                result = self._direct.resolve(query, on_step=on_step, verbose=verbose)
+                result = self._direct.resolve(query, on_step=on_step, verbose=verbose, exact_only=needs_llm)
                 if result is not None:
                     return result
-            except Exception:
-                logger.debug("Direct lookup missed")
+            except NoMatch:
+                if self._llm is None and not needs_llm:
+                    raise
 
         if self._llm is None:
             raise ValueError("Query requires LLM but no model configured")

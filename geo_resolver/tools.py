@@ -397,8 +397,10 @@ class ToolExecutor:
         return self._spatial_result_json(spatial_ops.directional_subset(self._get(geometry_id), direction))
 
     def _finalize(self, geometry_id: str) -> str:
-        self.final_id = geometry_id
         geom = self._get(geometry_id)
+        if geom.is_empty or not geom.is_valid:
+            return json.dumps({"error": "Empty or invalid geometry"})
+        self.final_id = geometry_id
         self.geometries = {geometry_id: geom}
         return json.dumps({
             "status": "finalized",

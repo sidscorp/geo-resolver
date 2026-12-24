@@ -17,7 +17,7 @@ def _cmd_resolve(args):
     if args.data_dir:
         kwargs["data_dir"] = args.data_dir
 
-    with GeoResolver(**kwargs) as resolver:
+    with GeoResolver(mode=args.mode or "llm", **kwargs) as resolver:
         result = resolver.resolve(args.query, mode=args.mode, max_iterations=args.max_iterations)
 
     indent = 2 if args.pretty else None

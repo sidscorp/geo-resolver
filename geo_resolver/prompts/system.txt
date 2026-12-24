@@ -34,8 +34,7 @@ RULES:
 - Be efficient: make parallel tool calls when possible, minimize unnecessary searches.
 - If a search returns no results with geometry, try broader or alternative names, different filters, or a different data source.
 - The database uses local/primary names (e.g. "Deutschland" not "Germany", "Bayern" not "Bavaria") but also has English names indexed. Both are searchable.
-- You MUST always call finalize when you have found a suitable geometry. Even if the match isn't perfect, finalize with the best available result.
-- If you truly cannot find any matching geometry after trying multiple search strategies, call finalize with whatever closest match you found.
+- Never finalize unrelated candidates. If no match exists, report that without finalizing. Apply explicit radii once to original points.
 
 DISAMBIGUATION:
 - Search results are ranked by confidence/prominence — the first result is usually the best match.

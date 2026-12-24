@@ -1,3 +1,4 @@
+from ..errors import NoMatch
 import asyncio
 import json
 import logging
@@ -42,6 +43,8 @@ def resolve(req: ResolveRequest):
             latency_s=time.monotonic() - t0,
             status="error", error=type(exc).__name__,
         )
+        if isinstance(exc, NoMatch):
+            raise HTTPException(status_code=404, detail=exc.code)
         raise HTTPException(status_code=500, detail="Internal server error")
     finally:
         _resolve_semaphore.release()
@@ -134,7 +137,7 @@ async def resolve_stream(req: ResolveRequest):
                 query=req.query, mode=req.mode,
                 status="error", error=type(exc).__name__,
             )
-            loop.call_soon_threadsafe(q.put_nowait, ("error", "Internal server error"))
+            loop.call_soon_threadsafe(q.put_nowait, ("error", {"code": exc.code} if isinstance(exc, NoMatch) else "Internal server error"))
         finally:
             _resolve_semaphore.release()
 
