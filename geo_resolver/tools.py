@@ -254,6 +254,7 @@ TOOL_DEFINITIONS = [
                 "type": "object",
                 "properties": {
                     "geometry_id": {"type": "string"},
+                    "policy":{"type":"string","enum":["full","primary"]},
                     "direction": {
                         "type": "string",
                         "enum": ["north", "south", "east", "west", "northeast", "northwest", "southeast", "southwest"],
@@ -405,8 +406,8 @@ class ToolExecutor:
     def _buffer(self, geometry_id: str, distance_km: float) -> str:
         return self._spatial_result_json(spatial_ops.buffer_km(self._get(geometry_id), distance_km))
 
-    def _directional_subset(self, geometry_id: str, direction: str) -> str:
-        return self._spatial_result_json(spatial_ops.directional_subset(self._get(geometry_id), direction))
+    def _directional_subset(self, geometry_id: str, direction: str, policy="full") -> str:
+        return self._spatial_result_json(spatial_ops.directional_subset(self._get(geometry_id), direction, policy))
 
     def _finalize(self, geometry_id: str) -> str:
         geom = self._get(geometry_id)

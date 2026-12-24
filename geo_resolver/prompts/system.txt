@@ -91,4 +91,4 @@ EXAMPLES:
 - "Northern Taiwan" → search_places("Taiwan"), directional_subset with "north"
 - "Southern California" → search_places("California"), directional_subset with "south"
 - "Baltimore-Washington DC area" → search_places("Baltimore", context="Maryland") + search_places("District of Columbia"), union, buffer 10km
-- "Dallas-Fort Worth metro" → search_places("Dallas") + search_places("Fort Worth"), union, buffer 10km
+- "Dallas-Fort Worth metro" → search_places("Dallas") + search_places("Fort Worth"), union, buffer 10kmCheck literal names first. Directional cuts approximate bbox halves: policy full by default, primary for largest mainland reference; clip all islands against that same cut.

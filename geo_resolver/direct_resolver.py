@@ -195,7 +195,7 @@ class DirectResolver:
     def __init__(self, db: PlaceDB):
         self.db = db
 
-    def resolve(self, query: str, on_step=None, verbose=False, *, exact_only=False) -> ResolverResult:
+    def resolve(self, query: str, on_step=None, verbose=False, *, policy="full", exact_only=False) -> ResolverResult:
         if not isinstance(query, str) or not query.strip():
             raise ValueError("query must be a non-empty string")
 
@@ -222,9 +222,9 @@ class DirectResolver:
             result = self._search_all(entity_name, _emit, steps)
             if result is None:
                 raise NoMatch(f"Could not resolve '{entity_name}'")
-            geom = spatial_ops.directional_subset(result.geometry, direction)
-            _emit({"type": "spatial", "message": f"Applied directional_subset: {direction}"})
-            return ResolverResult(query=query, geometry=geom, steps=steps, provenance=operation("directional_subset",[result.provenance],direction=direction))
+            geom = spatial_ops.directional_subset(result.geometry, direction, policy)
+            _emit({"type": "spatial", "message": f"Approximate directional_subset ({policy}): {direction}"})
+            return ResolverResult(query=query, geometry=geom, steps=steps, provenance=operation("directional_subset",[result.provenance],direction=direction,policy=policy))
 
         # Check for buffer modifier
         buf_match = _BUFFER_RE.match(query.strip())

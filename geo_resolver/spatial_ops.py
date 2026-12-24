@@ -19,32 +19,45 @@ def difference(a: Geometry, b: Geometry) -> Geometry:
     return a.difference(b)
 
 
-def _utm_epsg(lon: float, lat: float) -> int:
-    zone = int((lon + 180) / 6) + 1
-    return 32600 + zone if lat >= 0 else 32700 + zone
-
-
 def buffer_km(geometry: Geometry, distance_km: float) -> Geometry:
-    """Buffer *geometry* by *distance_km* kilometres using a local UTM projection.
+    """Approximate local offsets in a WGS84 azimuthal equidistant projection."""
+    from shapely.affinity import translate
+    if geometry.is_empty or not 0 < distance_km <= 1000:
+        raise ValueError('Expected nonempty geometry and radius in (0,1000] km')
+    west,south,east,north=geometry.bounds
+    if not (-180<=west<=east<=180 and -90<=south<=north<=90):
+        raise ValueError('Expected longitude, latitude in WGS84')
+    if east-west>180:
+        geometry=transform(lambda x,y:(x+360 if x<0 else x,y),geometry)
+        west,south,east,north=geometry.bounds
+    if east-west>30 or north-south>30 or max(abs(north),abs(south))+distance_km/110>=90:
+        raise ValueError('Unsupported extent or pole-crossing buffer')
+    lon=(west+east)/2
+    crs=f'+proj=aeqd +lon_0={lon} +lat_0={(north+south)/2} +ellps=WGS84'
+    forward=Transformer.from_crs(4326,crs,always_xy=True)
+    inverse=Transformer.from_crs(crs,4326,always_xy=True)
+    projected=transform(forward.transform,geometry.segmentize(.1))
+    def unwrap(x,y):
+        lng,lat=inverse.transform(x,y)
+        return lon+((lng-lon+180)%360)-180,lat
+    result=transform(unwrap,projected.buffer(distance_km*1000,quad_segs=32))
+    if result.bounds[2]-result.bounds[0]>=180 or not result.is_valid:
+        raise ValueError('Unsupported projected buffer')
+    if result.bounds[0]>=-180 and result.bounds[2]<=180:
+        return result
+    return unary_union([translate(result.intersection(box(k-180,-90,k+180,90)),xoff=-k) for k in (-360,0,360)])
 
-    Note: the UTM zone is determined from the geometry centroid. For geometries
-    spanning more than ~6 degrees of longitude, the single-zone projection may
-    introduce distortion at the edges.
-    """
-    centroid = geometry.centroid
-    epsg = _utm_epsg(centroid.x, centroid.y)
-    to_utm = Transformer.from_crs("EPSG:4326", f"EPSG:{epsg}", always_xy=True).transform
-    to_wgs = Transformer.from_crs(f"EPSG:{epsg}", "EPSG:4326", always_xy=True).transform
-    projected = transform(to_utm, geometry)
-    buffered = projected.buffer(distance_km * 1000)
-    return transform(to_wgs, buffered)
 
-
-def directional_subset(geometry: Geometry, direction: str) -> Geometry:
+def directional_subset(geometry: Geometry, direction: str, policy="full") -> Geometry:
     """Clip *geometry* to a compass *direction* (e.g. ``"north"``, ``"southwest"``)."""
     minx, miny, maxx, maxy = geometry.bounds
-    cx = (minx + maxx) / 2
-    cy = (miny + maxy) / 2
+    if policy not in ('full','primary'):
+        raise ValueError('Unknown clipping policy')
+    reference=geometry
+    if policy=='primary' and geometry.geom_type=='MultiPolygon':
+        reference=min(geometry.geoms,key=lambda g:(-g.area,g.bounds,g.wkb))
+    a,b,c,d=reference.bounds
+    cx,cy=(a+c)/2,(b+d)/2
     pad = 1.0
 
     clips = {

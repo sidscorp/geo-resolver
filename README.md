@@ -159,3 +159,10 @@ Synthetic fixture: each pack 1,060,864 bytes, zero California rectangle area dri
 not a production estimate. Data isn't covered by the code license: retain
 [Overture and upstream attribution](https://docs.overturemaps.org/attribution/)
 and comply with applicable licenses including ODbL share-alike before redistribution.
+
+Directional clipping is approximate: `policy="full"` bisects the entire envelope,
+`primary` uses the largest polygon in square degrees (ties by lowest bounds then WKB).
+Both cut all components. Buffers use local azimuthal equidistant offsets, with
+point ring vertices tested within 0.1%; wide polygon offsets are approximate.
+Extents above 30° after longitude unwrapping, pole crossings and radii above
+1,000 km are unsupported. Long edges across ±180° mean the short crossing.
