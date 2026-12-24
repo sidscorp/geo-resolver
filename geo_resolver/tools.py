@@ -318,6 +318,9 @@ class ToolExecutor:
 
     def _dispatch(self,name,args):
         try:
+            if name=='reverse_geocode':
+                item=self.db.reverse_geocode(**args)
+                return json.dumps(item.to_dict() if item else {"error":"no_match"})
             if name == "search_places":
                 return self._search_places(**args)
             elif name == "search_land_features":
@@ -421,3 +424,10 @@ class ToolExecutor:
             "type": geom.geom_type,
             "bounds": list(geom.bounds),
         })
+
+
+def define(name,description,properties,required):
+    TOOL_DEFINITIONS.append({'type':'function','function':dict(name=name,description=description,parameters=dict(type='object',properties=properties,required=required))})
+
+
+define('reverse_geocode','Return the most specific covering division metadata.',{'lat':{'type':'number'},'lon':{'type':'number'}},['lat','lon'])

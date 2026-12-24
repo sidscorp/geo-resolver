@@ -166,3 +166,18 @@ Both cut all components. Buffers use local azimuthal equidistant offsets, with
 point ring vertices tested within 0.1%; wide polygon offsets are approximate.
 Extents above 30° after longitude unwrapping, pole crossings and radii above
 1,000 km are unsupported. Long edges across ±180° mean the short crossing.
+
+### Selection and reverse lookup
+
+Use `resolver.resolve('Georgia', mode='direct', context='US', strict=True,
+candidate_limit=5)` or `selection=('division', id)` within the candidate window.
+Strict selection raises `Ambiguous` for two exact names or scores within two
+points. Rankings are heuristics, not probabilities. Inspect `.alternatives`;
+`.provenance` includes only selected inputs. Use `geo_resolver.models.replay(tree,
+lookup)` with a function returning the source geometry by source and ID from
+the same dataset. API GeoJSON properties include the tree for unsimplified results.
+
+`geo-resolve reverse 37.75 -122.4`, `resolver.reverse_geocode(lat, lon)` and
+POST `/api/reverse` with `lat` and `lon` return covering land divisions, most
+specific subtype first, then lowest ID, including edges. NoMatch includes ocean.
+Only out-of-range swaps can be detected. No model call is required.

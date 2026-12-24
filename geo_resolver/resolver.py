@@ -320,7 +320,19 @@ class GeoResolver:
     def model(self):
         return self._llm.model if self._llm else None
 
-    def resolve(self, query, mode=None, on_step=None, verbose=False, max_iterations=20):
+    def reverse_geocode(self,lat,lon):
+        item=self.db.reverse_geocode(lat,lon)
+        if item is None:
+            raise NoMatch('No containing division')
+        return item.to_dict()
+
+    def resolve(self,query,mode=None,on_step=None,verbose=False,max_iterations=20,**options):
+        result=self._resolve(query,mode,on_step,verbose,max_iterations,**options)
+        dataset=getattr(self.db,'dataset',{})
+        result.dataset=dict(dataset) if isinstance(dataset,dict) else {}
+        return result
+
+    def _resolve(self, query, mode=None, on_step=None, verbose=False, max_iterations=20,**options):
         mode = self.default_mode if mode is None else mode
         if not isinstance(query, str) or not query.strip():
             raise ValueError("query must be a non-empty string")
@@ -329,17 +341,19 @@ class GeoResolver:
         if mode == "direct":
             if self._direct is None:
                 raise ValueError("Direct resolver not available — direct_resolver module not found")
-            return self._direct.resolve(query, on_step=on_step, verbose=verbose)
+            return self._direct.resolve(query, on_step=on_step, verbose=verbose,**options)
         elif mode == "llm":
+            if options:
+                raise ValueError("Candidate options require direct or auto mode")
             if self._llm is None:
                 raise ValueError("LLM resolver not configured — provide model/api_key")
             return self._llm.resolve(query, on_step=on_step, verbose=verbose, max_iterations=max_iterations)
         elif mode == "auto":
-            return self._resolve_auto(query, on_step=on_step, verbose=verbose, max_iterations=max_iterations)
+            return self._resolve_auto(query,**options, on_step=on_step, verbose=verbose, max_iterations=max_iterations)
         else:
             raise ValueError(f"Unknown mode: {mode!r}. Use 'llm', 'direct', or 'auto'.")
 
-    def _resolve_auto(self, query, on_step=None, verbose=False, max_iterations=20):
+    def _resolve_auto(self, query, on_step=None, verbose=False, max_iterations=20,**options):
         spatial_keywords = [
             "excluding", "except", "minus", "without",
             "and", "plus", "combined",
@@ -351,11 +365,11 @@ class GeoResolver:
 
         if self._direct is not None:
             try:
-                result = self._direct.resolve(query, on_step=on_step, verbose=verbose, exact_only=needs_llm)
+                result = self._direct.resolve(query, on_step=on_step, verbose=verbose, exact_only=needs_llm,**options)
                 if result is not None:
                     return result
             except NoMatch:
-                if self._llm is None and not needs_llm:
+                if options or (self._llm is None and not needs_llm):
                     raise
 
         if self._llm is None:

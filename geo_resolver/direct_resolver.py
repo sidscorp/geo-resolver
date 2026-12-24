@@ -1,5 +1,5 @@
 from .models import operation, source_node
-from .errors import NoMatch
+from .errors import NoMatch, Ambiguous
 """Direct resolver — resolve geographic queries without an LLM.
 
 Searches all five data sources (divisions, land features, water features,
@@ -195,10 +195,14 @@ class DirectResolver:
     def __init__(self, db: PlaceDB):
         self.db = db
 
-    def resolve(self, query: str, on_step=None, verbose=False, *, policy="full", exact_only=False) -> ResolverResult:
+    def resolve(self, query: str, on_step=None, verbose=False, *, policy="full", exact_only=False, context=None, strict=False, selection=None, candidate_limit=5) -> ResolverResult:
         if not isinstance(query, str) or not query.strip():
             raise ValueError("query must be a non-empty string")
 
+        if not 1<=candidate_limit<=20:
+            raise ValueError('candidate_limit must be 1–20')
+        from functools import partial
+        search=partial(self._search_all,context=context,strict=strict,selection=selection,limit=candidate_limit)
         steps = []
         def _emit(step):
             steps.append(step)
@@ -210,7 +214,7 @@ class DirectResolver:
         # Check for directional modifier
         dir_match = _DIRECTIONAL_RE.match(query.strip())
         if exact_only or dir_match:
-            exact = self._search_all(query.strip(), _emit, steps, exact=True)
+            exact = search(query.strip(), _emit, steps, exact=True)
             if exact:
                 return exact
             if exact_only:
@@ -219,12 +223,12 @@ class DirectResolver:
             direction = _DIRECTION_MAP[dir_match.group(1).lower()]
             entity_name = dir_match.group(2).strip()
             _emit({"type": "parse", "message": f"Parsed: {direction} of '{entity_name}'"})
-            result = self._search_all(entity_name, _emit, steps)
+            result = search(entity_name, _emit, steps)
             if result is None:
                 raise NoMatch(f"Could not resolve '{entity_name}'")
             geom = spatial_ops.directional_subset(result.geometry, direction, policy)
             _emit({"type": "spatial", "message": f"Approximate directional_subset ({policy}): {direction}"})
-            return ResolverResult(query=query, geometry=geom, steps=steps, provenance=operation("directional_subset",[result.provenance],direction=direction,policy=policy))
+            return ResolverResult(query=query, geometry=geom, steps=steps, alternatives=result.alternatives, provenance=operation("directional_subset",[result.provenance],direction=direction,policy=policy))
 
         # Check for buffer modifier
         buf_match = _BUFFER_RE.match(query.strip())
@@ -232,20 +236,20 @@ class DirectResolver:
             distance_km = float(buf_match.group(1))
             entity_name = buf_match.group(2).strip()
             _emit({"type": "parse", "message": f"Parsed: {distance_km}km buffer around '{entity_name}'"})
-            result = self._search_all(entity_name, _emit, steps, default_buffer=False)
+            result = search(entity_name, _emit, steps, default_buffer=False)
             if result is None:
                 raise NoMatch(f"Could not resolve '{entity_name}'")
             geom = spatial_ops.buffer_km(result.geometry, distance_km)
             _emit({"type": "spatial", "message": f"Applied buffer: {distance_km}km"})
-            return ResolverResult(query=query, geometry=geom, steps=steps, provenance=operation("buffer",[result.provenance],distance_km=distance_km))
+            return ResolverResult(query=query, geometry=geom, steps=steps, alternatives=result.alternatives, provenance=operation("buffer",[result.provenance],distance_km=distance_km))
 
         # Simple entity lookup
-        result = self._search_all(query.strip(), _emit, steps)
+        result = search(query.strip(), _emit, steps)
         if result is None:
             raise NoMatch(f"Could not resolve '{query}' — no matching geometries found")
         return result
 
-    def _search_all(self, name, _emit, steps=None, *, exact=False, default_buffer=True) -> ResolverResult | None:
+    def _search_all(self, name, _emit, steps=None, *, exact=False, default_buffer=True, context=None, strict=False, selection=None, limit=5) -> ResolverResult | None:
         """Search all sources, rank, return best as ResolverResult."""
         if steps is None:
             steps = []
@@ -253,7 +257,7 @@ class DirectResolver:
         source_hints = _get_source_hints(name)
 
         # Search divisions
-        places = self.db.search_places(name)
+        places = self.db.search_places(name,context=context,limit=max(limit,5))
         for p in places:
             if p.geometry is not None:
                 candidates.append(("place", p, _score_place(p, name)))
@@ -261,7 +265,7 @@ class DirectResolver:
             _emit({"type": "search", "message": f"Searched divisions: {len(places)} results"})
 
         # Search land features
-        land = self.db.search_land_features(name)
+        land = self.db.search_land_features(name,context=context,limit=max(limit,5))
         for f in land:
             if f.geometry is not None:
                 candidates.append(("feature", f, _score_feature(f, name, source_hints)))
@@ -269,7 +273,7 @@ class DirectResolver:
             _emit({"type": "search", "message": f"Searched land features: {len(land)} results"})
 
         # Search water features
-        water = self.db.search_water_features(name)
+        water = self.db.search_water_features(name,context=context,limit=max(limit,5))
         for f in water:
             if f.geometry is not None:
                 candidates.append(("feature", f, _score_feature(f, name, source_hints)))
@@ -277,7 +281,7 @@ class DirectResolver:
             _emit({"type": "search", "message": f"Searched water features: {len(water)} results"})
 
         # Search land use
-        land_use = self.db.search_land_use(name)
+        land_use = self.db.search_land_use(name,context=context,limit=max(limit,5))
         for f in land_use:
             if f.geometry is not None:
                 candidates.append(("feature", f, _score_feature(f, name, source_hints)))
@@ -285,7 +289,7 @@ class DirectResolver:
             _emit({"type": "search", "message": f"Searched land use: {len(land_use)} results"})
 
         # Search POIs
-        pois = self.db.search_pois(name)
+        pois = self.db.search_pois(name,context=context,limit=max(limit,5))
         for f in pois:
             if f.geometry is not None:
                 candidates.append(("feature", f, _score_feature(f, name, source_hints)))
@@ -299,7 +303,14 @@ class DirectResolver:
             return None
 
         # Sort by score descending
-        candidates.sort(key=lambda c: c[2], reverse=True)
+        candidates.sort(key=lambda c: (-c[2],c[1].id))
+        if selection:
+            candidates=[c for c in candidates if (getattr(c[1],'source','division'),c[1].id)==tuple(selection)]
+            if not candidates:
+                raise NoMatch('Selection not found')
+        ranked=[{**source_node(item),'score':round(score,3),'reason':'exact' if item.name.casefold()==name.casefold() else 'substring'} for _,item,score in candidates[:limit]]
+        if strict and len(candidates)>1 and (candidates[0][2]-candidates[1][2]<=2 or all(c[1].name.casefold()==name.casefold() for c in candidates[:2])):
+            raise Ambiguous(ranked)
         best_type, best, best_score = candidates[0]
         _emit({"type": "select", "message": f"Selected: {best.name} (score={best_score:.2f}, type={best_type})"})
 
@@ -312,4 +323,4 @@ class DirectResolver:
             geom = spatial_ops.buffer_km(geom, buffer_km_val)
             _emit({"type": "spatial", "message": f"Buffered point by {buffer_km_val}km"})
 
-        return ResolverResult(query=name, geometry=geom, steps=steps, provenance=node)
+        return ResolverResult(query=name, geometry=geom, steps=steps, provenance=node, alternatives=ranked)

@@ -43,6 +43,8 @@ class PlaceDB:
         self.con = duckdb.connect(db_path, read_only=True)
         self.con.execute("INSTALL spatial; LOAD spatial;")
 
+        self.columns={row[0] for row in _fetch(self.con,'DESCRIBE divisions')}
+        self.extra=', '.join('d.'+c if c in self.columns else 'NULL' for c in ('parent_division_id','wikidata'))
         features_path = os.path.join(data_dir, "features.duckdb")
         self.features_con = None
         if os.path.exists(features_path):
@@ -144,8 +146,8 @@ class PlaceDB:
 
         query = f"""
             SELECT id, COALESCE(name_en, name) as display_name, subtype, country, region,
-                   population, prominence
-            FROM divisions
+                   population, prominence, {self.extra}
+            FROM divisions d
             WHERE {where}
             ORDER BY
                 CASE WHEN name = $exact_name OR name_en = $exact_name THEN 0
@@ -206,7 +208,7 @@ class PlaceDB:
                 region=row[4],
                 geometry=geom,
                 population=row[5],
-                prominence=row[6],
+                prominence=row[6],parent_id=row[7],wikidata=row[8],
                 centroid=centroid,
             ))
         return results
@@ -451,24 +453,25 @@ class PlaceDB:
     def reverse_geocode(self, lat: float, lon: float) -> 'Place | None':
         """Return the smallest division containing the given point."""
         from shapely.geometry import Point as ShapelyPoint
+        if not (-90<=lat<=90 and -180<=lon<=180): raise ValueError("Invalid latitude or longitude")
         point_wkb = wkb.dumps(ShapelyPoint(lon, lat))
-        row = _fetch(self.con, """
+        row = _fetch(self.con, f"""
             SELECT d.id, COALESCE(d.name_en, d.name), d.subtype, d.country, d.region,
-                   d.population, d.prominence
+                   d.population, d.prominence,{self.extra}
             FROM division_areas a
             JOIN divisions d ON d.id = a.division_id
-            WHERE ST_Contains(ST_GeomFromWKB(a.geom_wkb), ST_GeomFromWKB($pt))
+            WHERE ST_Covers(ST_GeomFromWKB(a.geom_wkb), ST_GeomFromWKB($pt))
             ORDER BY CASE d.subtype
                 WHEN 'neighborhood' THEN 0 WHEN 'borough' THEN 1
                 WHEN 'locality' THEN 2 WHEN 'localadmin' THEN 3
                 WHEN 'county' THEN 4 WHEN 'region' THEN 5
-                WHEN 'country' THEN 6 ELSE 7 END
+                WHEN 'country' THEN 6 ELSE 7 END,d.id
             LIMIT 1
         """, {"pt": point_wkb}, one=True)
         if row is None:
             return None
         return Place(id=row[0], name=row[1], subtype=row[2], country=row[3],
-                     region=row[4], geometry=None, population=row[5], prominence=row[6])
+                     region=row[4], geometry=None, population=row[5], prominence=row[6],parent_id=row[7],wikidata=row[8])
 
     def get_subtypes(self) -> list[str]:
         """Return all distinct division subtypes in the database."""

@@ -114,6 +114,10 @@ def build_parser() -> argparse.ArgumentParser:
             sub.add_argument('preset',choices=['us','lite'])
         else:
             sub.add_argument('checksum')
+    reverse=subparsers.add_parser("reverse")
+    reverse.add_argument("lat",type=float)
+    reverse.add_argument("lon",type=float)
+    reverse.add_argument("--data-dir")
     return parser
 
 
@@ -128,6 +132,9 @@ def main():
         from .data.snapshot import pack,install
         info=pack(args.source,args.target,args.preset) if args.command=='pack' else install(args.source,args.target,args.checksum)
         print(json.dumps(info))
+    elif args.command=="reverse":
+        with GeoResolver(args.data_dir,mode="direct") as resolver:
+            print(json.dumps(resolver.reverse_geocode(args.lat,args.lon)))
     elif args.command == "resolve":
         _cmd_resolve(args)
     elif args.command == "download-data":

@@ -19,6 +19,9 @@ class Place:
     prominence: int | None = None
     centroid: tuple[float, float] | None = None
 
+    wikidata: str | None = None
+    parent_id: str | None = None
+
     def to_dict(self) -> dict:
         d = {
             "id": self.id,
@@ -28,6 +31,8 @@ class Place:
             "region": self.region,
             "has_geometry": self.geometry is not None,
         }
+        if self.wikidata: d["wikidata"]=self.wikidata
+        if self.parent_id: d["parent_id"]=self.parent_id
         if self.population is not None:
             d["population"] = self.population
         if self.prominence is not None:
