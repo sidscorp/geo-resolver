@@ -9,6 +9,7 @@ from pyproj import Geod
 @dataclass
 class Place:
     """An administrative division (country, state, county, city, etc.)."""
+
     id: str
     name: str
     subtype: str
@@ -31,8 +32,10 @@ class Place:
             "region": self.region,
             "has_geometry": self.geometry is not None,
         }
-        if self.wikidata: d["wikidata"]=self.wikidata
-        if self.parent_id: d["parent_id"]=self.parent_id
+        if self.wikidata:
+            d["wikidata"] = self.wikidata
+        if self.parent_id:
+            d["parent_id"] = self.parent_id
         if self.population is not None:
             d["population"] = self.population
         if self.prominence is not None:
@@ -45,6 +48,7 @@ class Place:
 @dataclass
 class Feature:
     """A geographic feature (land, water, land-use, or point of interest)."""
+
     id: str
     name: str
     source: str  # "land", "water", "land_use", "place"
@@ -91,6 +95,7 @@ class Feature:
 @dataclass
 class TokenUsage:
     """Accumulated token usage across all LLM calls in a resolve session."""
+
     prompt_tokens: int = 0
     completion_tokens: int = 0
     total_tokens: int = 0
@@ -107,6 +112,7 @@ class TokenUsage:
 @dataclass
 class ResolverResult:
     """The output of :meth:`GeoResolver.resolve`."""
+
     query: str
     geometry: Geometry
     steps: list[dict] = field(default_factory=list)
@@ -120,10 +126,11 @@ class ResolverResult:
     @property
     def source_ids(self):
         def walk(node):
-            if node.get('op')=='source':
-                yield node['id']
-            for child in node.get('inputs',[]):
+            if node.get("op") == "source":
+                yield node["id"]
+            for child in node.get("inputs", []):
                 yield from walk(child)
+
         return list(walk(self.provenance))
 
     @property
@@ -131,7 +138,12 @@ class ResolverResult:
         """Return the geometry as a GeoJSON Feature dict."""
         return {
             "type": "Feature",
-            "properties": {"query": self.query,"provenance":self.provenance,"dataset":self.dataset,"alternatives":self.alternatives},
+            "properties": {
+                "query": self.query,
+                "provenance": self.provenance,
+                "dataset": self.dataset,
+                "alternatives": self.alternatives,
+            },
             "geometry": mapping(self.geometry),
         }
 
@@ -147,6 +159,28 @@ class ResolverResult:
         area, _ = geod.geometry_area_perimeter(self.geometry)
         return abs(area) / 1e6
 
+    @property
+    def wkt(self):
+        return self.geometry.wkt
+
+    @property
+    def wkb(self):
+        return self.geometry.wkb
+
+    def predicate(self, column, dialect="duckdb", relation="intersects"):
+        import re
+
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]*", column):
+            raise ValueError("Invalid column")
+        if relation not in ("intersects", "covers"):
+            raise ValueError("Invalid relationship")
+        if dialect not in ("duckdb", "postgis"):
+            raise ValueError("Unknown dialect")
+        params = "?" if dialect == "duckdb" else "%s,4326"
+        return f'ST_{relation.title()}(ST_GeomFromWKB({params}), "{column}")', (
+            self.wkb,
+        )
+
     def save(self, path: str):
         """Write the GeoJSON Feature to *path*."""
         with open(path, "w") as f:
@@ -154,26 +188,36 @@ class ResolverResult:
 
 
 def source_node(item):
-    return {'op':'source','source':getattr(item,'source','division'),**item.to_dict()}
+    return {
+        "op": "source",
+        "source": getattr(item, "source", "division"),
+        **item.to_dict(),
+    }
 
 
 def operation(op, inputs, **params):
-    node = dict(op=op,inputs=inputs,params=params)
-    if op in ('directional_subset','buffer'):
-        node['approximate']=True
-    if op=='directional_subset':
-        params.setdefault('policy','full')
+    node = dict(op=op, inputs=inputs, params=params)
+    if op in ("directional_subset", "buffer"):
+        node["approximate"] = True
+    if op == "directional_subset":
+        params.setdefault("policy", "full")
     return node
 
 
 def replay(node, lookup):
     """Evaluate a provenance tree against lookup(source, id) -> Shapely geometry."""
     from . import spatial_ops as ops
-    op=node['op']
-    if op=='source':
-        return lookup(node['source'],node['id'])
-    inputs=[replay(child,lookup) for child in node['inputs']]
-    if op=='union':
+
+    op = node["op"]
+    if op == "source":
+        return lookup(node["source"], node["id"])
+    inputs = [replay(child, lookup) for child in node["inputs"]]
+    if op == "union":
         return ops.union(inputs)
-    fn={'buffer':ops.buffer_km,'directional_subset':ops.directional_subset,'difference':ops.difference,'intersection':ops.intersection}[op]
-    return fn(*inputs,**node['params'])
+    fn = {
+        "buffer": ops.buffer_km,
+        "directional_subset": ops.directional_subset,
+        "difference": ops.difference,
+        "intersection": ops.intersection,
+    }[op]
+    return fn(*inputs, **node["params"])

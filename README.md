@@ -224,3 +224,29 @@ per-instance in-memory result and entity caches (entries, seconds; disabled by
 default) and independent model searches (1–4, default serial; four shared
 worker threads). Fixture turn: 11 ms serial vs 6 ms parallel in one run.
 `clear_cache()` invalidates both. Reopen the resolver after dataset changes.
+
+### Analytics
+
+`geo-resolve resolve California --mode direct --format wkb -o ca.bin` writes
+raw WKB (omit `-o` for binary stdout); `hex` and `wkt` are text. Python
+`result.wkb` and `.wkt` are geometry only (EPSG:4326, longitude then latitude).
+`sql, params = result.predicate('geom','duckdb','covers')` returns an expression
+and separate binary parameters: `con.execute('SELECT * FROM events WHERE '+sql, params)`
+with spatial loaded. Use `postgis` with psycopg and SRID 4326 geometry. Only
+simple column identifiers; covers includes edges, intersects allows partial overlap.
+
+`resolver.resolve_batch(['California','California'],workers=2,mode='direct')`
+returns ordered outcomes with status, optional result and duplicate flag.
+Default 100 rows (max 1000), 1–8 workers; use serial for non-thread-safe clients.
+Pass a threading Event as `cancel` to skip queued work. CLI `geo-resolve batch`
+reads up to 100 JSONL objects with `query` on stdin. POST `/v1/api/batch` with
+`{"queries":["California",null]}` allows 50 rows per request. With `.[tables]`:
+
+```python
+import polars as pl, geopandas as gpd
+from geo_resolver import GeoResolver
+with GeoResolver(mode='direct') as r:
+    data = {'region': ['California', None]}
+    geo = r.enrich(gpd.GeoDataFrame(data), 'region')
+    binary = r.enrich(pl.DataFrame(data), 'region', metadata=True)
+```

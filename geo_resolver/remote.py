@@ -25,7 +25,10 @@ def fail(detail):
     raise ServiceError(detail)
 
 
-class RemoteGeoResolver:
+from .batch import BatchMixin
+
+
+class RemoteGeoResolver(BatchMixin):
     def __init__(self, endpoint, service_key=None, timeout=60, transport=None):
         import httpx
 

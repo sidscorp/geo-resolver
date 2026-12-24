@@ -309,7 +309,10 @@ class LLMResolver:
         )
 
 
-class GeoResolver:
+from .batch import BatchMixin
+
+
+class GeoResolver(BatchMixin):
     """Unified entry point for geographic query resolution."""
 
     def __init__(
