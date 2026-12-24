@@ -29,6 +29,10 @@ def _cmd_resolve(args):
             **({} if args.endpoint else dict(max_iterations=args.max_iterations)),
         )
 
+    if args.format == "parquet":
+        if not args.output:
+            raise ValueError("Use -o for parquet")
+        return result.to_parquet(args.output)
     if args.format == "wkb":
         if args.output:
             with open(args.output, "wb") as f:
@@ -170,8 +174,15 @@ def build_parser() -> argparse.ArgumentParser:
     reverse.add_argument("lon", type=float)
     reverse.add_argument("--data-dir")
     resolve_parser.add_argument(
-        "--format", choices=["geojson", "wkb", "wkt", "hex"], default="geojson"
+        "--format",
+        choices=["geojson", "wkb", "wkt", "hex", "parquet"],
+        default="geojson",
     )
+    sets = subparsers.add_parser("collection")
+    sets.add_argument("method")
+    sets.add_argument("params", type=json.loads)
+    sets.add_argument("--data-dir")
+    sets.add_argument("--parquet")
     batch = subparsers.add_parser("batch")
     batch.add_argument("--mode", choices=["direct", "llm", "auto"], default="direct")
     batch.add_argument("--data-dir")
@@ -200,6 +211,12 @@ def main():
             else install(args.source, args.target, args.checksum)
         )
         print(json.dumps(info))
+    elif args.command == "collection":
+        with GeoResolver(args.data_dir, mode="direct") as r:
+            result = r.collection(args.method, **args.params)
+            if args.parquet:
+                return result.to_parquet(args.parquet)
+            print(json.dumps(result.geojson))
     elif args.command == "batch":
         with (
             RemoteGeoResolver(args.endpoint)

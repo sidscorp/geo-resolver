@@ -63,6 +63,8 @@ def failure(exc):
         return 409, dict(code=exc.code, candidates=exc.candidates)
     if isinstance(exc, FileNotFoundError):
         return 503, "data_unavailable"
+    if getattr(exc, "code", None) == "unsupported_route":
+        return 422, exc.code
     if isinstance(exc, ValueError):
         return 422, "invalid_request"
     return 500, "Internal server error"
@@ -221,3 +223,33 @@ async def batch(req: Batch):
         )
     finally:
         stop.set()
+
+
+class CollectionRequest(BaseModel):
+    method: Literal["list_children", "within", "nearest", "bordering"]
+    params: dict
+
+
+class CorridorRequest(BaseModel):
+    distance_km: float = Field(gt=0, le=1000)
+    start: tuple[float, float] | None = None
+    end: tuple[float, float] | None = None
+    route: dict | None = None
+    alias: str | None = None
+    straight: bool = False
+
+
+@router.post("/collection")
+async def collection(req: CollectionRequest):
+    def call():
+        try:
+            return get_resolver().collection(req.method, **req.params).geojson
+        except TypeError as e:
+            raise ValueError("Invalid parameters") from e
+
+    return await bounded(call)
+
+
+@router.post("/corridor")
+async def corridor(req: CorridorRequest):
+    return await bounded(lambda: get_resolver().corridor(**req.model_dump()).geojson)

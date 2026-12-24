@@ -250,3 +250,44 @@ with GeoResolver(mode='direct') as r:
     geo = r.enrich(gpd.GeoDataFrame(data), 'region')
     binary = r.enrich(pl.DataFrame(data), 'region', metadata=True)
 ```
+
+### Collections and corridors
+
+`r.collection('list_children',parent_id=id,subtype='county',offset=0,limit=50)`
+returns a FeatureSet. CLI: `geo-resolve collection list_children '{"parent_id":"d1"}'`.
+POST `/v1/api/collection` with `method` and `params` (the same keyword arguments).
+`.geojson` keeps overlapping members separate, missing child geometries null,
+empty results as `features:[]`, and flags `truncated` beyond limit (max 100).
+Children use direct parent links only. Other methods:
+
+- `bordering`: `source_id`, `subtype`, optional `country`. Exact shared line,
+  no corner contacts or snapping; gaps in source data can omit neighbors.
+  Synthetic Mexico fixture returns `d1` for US regions, not a real boundary.
+- `within`: `source_id`, `category` (e.g. park), `source` (land_use, land,
+  water or poi), `relation` (covers including boundary, or intersects).
+- `nearest`: `lat`, `lon`, `radius_km` and POI `category` or `name`;
+  point-to-point ellipsoidal km, then ID. Only downloaded categories qualify.
+
+`r.corridor(distance_km=1,route=geojson_line)` buffers the supplied LineString
+by 1 km per side. Or pass longitude/latitude pairs `start`, `end` with
+`straight=True` (approximation) or `alias='I-95'`. POST `/v1/api/corridor`
+accepts the same fields. For roads add `segment` to download themes and
+`roads` to build sources alongside divisions. This is **not navigation**:
+only complete motorway/trunk/primary segments with exact matching endpoints,
+undirected, no traffic restrictions, no snapping or partial-route clipping.
+Ramps/links filtered; disconnected or multiple paths require clarification.
+Missing data never falls back to a straight line.
+
+### Optional GIS outputs
+
+`.[parquet]`: `result.to_parquet('areas.parquet')`, CLI `resolve --format parquet
+-o areas.parquet` or `collection ... --parquet areas.parquet`. One WKB row per
+feature with longitude-first CRS84 and JSON-encoded IDs, dataset and provenance.
+Use GeoJSON or Parquet for labeled collections; WKB/WKT are single geometry only.
+
+`.[cells]`: `result.cells('h3',7,cap=10000)` or `result.cells('s2',12)` on
+polygons/collections. Sorted unique strings, center inclusion, not full coverage;
+small areas may disappear and edges are approximate. Width >180° denotes a
+dateline crossing. Large candidate searches may be rejected before enumeration.
+Join `SELECT * FROM events WHERE h3_cell IN (SELECT unnest(?))` binding the
+list as one parameter, with event cells computed at the same resolution.

@@ -420,6 +420,25 @@ class ToolExecutor:
 
     def _dispatch(self, name, args):
         try:
+            if name == "corridor":
+                from .routes import corridor
+
+                result = corridor(self.db, **args)
+                out = self._spatial_result_json(result.geometry)
+                self.nodes[json.loads(out)["geometry_id"]] = result.provenance
+                return out
+            if name in SETS:
+                from shapely.geometry import shape
+
+                data = getattr(self.db, name)(**args).geojson
+                for f in data["features"]:
+                    geometry = f.pop("geometry")
+                    if geometry:
+                        gid = self._store(shape(geometry))
+                        self.nodes[gid] = f["properties"]["provenance"]
+                        f["geometry_id"] = gid
+                    f["properties"].pop("dataset", None)
+                return json.dumps(data)
             if name == "reverse_geocode":
                 item = self.db.reverse_geocode(**args)
                 return json.dumps(item.to_dict() if item else {"error": "no_match"})
@@ -588,4 +607,47 @@ define(
     "Return the most specific covering division metadata.",
     {"lat": {"type": "number"}, "lon": {"type": "number"}},
     ["lat", "lon"],
+)
+
+SETS = {
+    "list_children": ("parent_id", "subtype offset"),
+    "within": ("source_id category", "source relation"),
+    "bordering": ("source_id subtype", "country"),
+    "nearest": ("lat lon radius_km", "category name"),
+}
+for method, (required, optional) in SETS.items():
+    define(
+        method,
+        "Return labeled matches and available geometry IDs.",
+        {
+            k: {
+                "type": "integer"
+                if k in ("limit", "offset")
+                else "number"
+                if k in ("lat", "lon", "radius_km")
+                else "string"
+            }
+            for k in (required + " " + optional + " limit").split()
+        },
+        required.split(),
+    )
+_point = {"type": "array", "items": {"type": "number"}}
+define(
+    "corridor",
+    "Buffer supplied GeoJSON LineString, named road alias between exact segment endpoints, or explicitly straight start/end.",
+    dict(
+        route={
+            "type": "object",
+            "properties": {
+                "type": {"type": "string"},
+                "coordinates": {"type": "array", "items": _point},
+            },
+        },
+        alias={"type": "string"},
+        straight={"type": "boolean"},
+        start=_point,
+        end=_point,
+        distance_km={"type": "number"},
+    ),
+    ["distance_km"],
 )

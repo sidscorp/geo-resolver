@@ -92,3 +92,5 @@ EXAMPLES:
 - "Southern California" → search_places("California"), directional_subset with "south"
 - "Baltimore-Washington DC area" → search_places("Baltimore", context="Maryland") + search_places("District of Columbia"), union, buffer 10km
 - "Dallas-Fort Worth metro" → search_places("Dallas") + search_places("Fort Worth"), union, buffer 10kmCheck literal names first. Directional cuts approximate bbox halves: policy full by default, primary for largest mainland reference; clip all islands against that same cut.
+
+Use list_children(parent_id, subtype) for direct hierarchy, bordering(source_id, subtype, country) for shared lines, within(source_id, category, source, relation) for containment (land_use park, covers or intersects), nearest(lat, lon, radius_km, category or name) for point POIs. Use division source IDs, not geometry IDs, as parents. Check truncated and warnings; never claim completeness of partial results. Use returned geometry IDs for further operations. For corridor use supplied LineString or named alias with explicit longitude/latitude endpoint anchors. Never infer straight=true for a named route; fail rather than substitute an unrelated geometry.

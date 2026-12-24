@@ -15,6 +15,10 @@ DATA_DIR = os.environ.get(
 DEFAULT_RELEASE = "2026-12-16.0"
 
 THEMES = {
+    "segment": {
+        "s3": "theme=transportation/type=segment",
+        "filter": "subtype='road' AND coalesce(subclass,'') NOT IN ('link','ramp') AND class IN ('motorway','trunk','primary')",
+    },
     "division": {
         "s3": "theme=divisions/type=division",
         "filter": None,
@@ -37,7 +41,7 @@ THEMES = {
     },
     "place": {
         "s3": "theme=places/type=place",
-        "filter": "categories.primary IN ('landmark_and_historical_building','park','beach','train_station','campground','museum','airport','amusement_park','golf_course','bridge','national_park','marina','ski_resort','castle','water_park','zoo','botanical_garden','aquarium','lighthouse','monument_and_memorial','tourist_attraction','stadium','sports_complex','performing_arts_theater','dam')",
+        "filter": "taxonomy.primary IN ('landmark_and_historical_building','park','beach','train_station','campground','museum','airport','amusement_park','golf_course','bridge','national_park','marina','ski_resort','castle','water_park','zoo','botanical_garden','aquarium','lighthouse','monument_and_memorial','tourist_attraction','stadium','sports_complex','performing_arts_theater','dam')",
     },
 }
 

@@ -140,6 +140,7 @@ class ResolverResult:
             "type": "Feature",
             "properties": {
                 "query": self.query,
+                "source_ids": self.source_ids,
                 "provenance": self.provenance,
                 "dataset": self.dataset,
                 "alternatives": self.alternatives,
@@ -166,6 +167,16 @@ class ResolverResult:
     @property
     def wkb(self):
         return self.geometry.wkb
+
+    def cells(self, system, level, cap=10000):
+        from .exports import cells
+
+        return cells(self.geometry, system, level, cap)
+
+    def to_parquet(self, path):
+        from .exports import parquet
+
+        parquet([self.geojson], path)
 
     def predicate(self, column, dialect="duckdb", relation="intersects"):
         import re
@@ -211,6 +222,12 @@ def replay(node, lookup):
     op = node["op"]
     if op == "source":
         return lookup(node["source"], node["id"])
+    if op == "corridor":
+        from shapely.geometry import shape
+
+        return ops.buffer_km(
+            shape(node["params"]["route"]), node["params"]["distance_km"]
+        )
     inputs = [replay(child, lookup) for child in node["inputs"]]
     if op == "union":
         return ops.union(inputs)
@@ -221,3 +238,36 @@ def replay(node, lookup):
         "intersection": ops.intersection,
     }[op]
     return fn(*inputs, **node["params"])
+
+
+@dataclass
+class FeatureSet:
+    features: list[dict]
+    truncated: bool = False
+    warnings: list[str] = field(default_factory=list)
+
+    @property
+    def geojson(self):
+        return dict(
+            type="FeatureCollection",
+            features=self.features,
+            truncated=self.truncated,
+            warnings=self.warnings,
+        )
+
+    def to_parquet(self, path):
+        from .exports import parquet
+
+        parquet(self.features, path)
+
+    def cells(self, system, level, cap=10000):
+        from .exports import cells
+        from shapely.geometry import shape
+
+        ids = set()
+        for f in self.features:
+            if f["geometry"]:
+                ids.update(cells(shape(f["geometry"]), system, level, cap))
+            if len(ids) > cap:
+                raise ValueError("Cell cap exceeded")
+        return sorted(ids)

@@ -45,7 +45,10 @@ def _fetch(connection, sql, params=None, *, one=False):
         cursor.close()
 
 
-class PlaceDB:
+from .relations import Relations
+
+
+class PlaceDB(Relations):
     """Read-only interface to the Overture Maps DuckDB databases.
 
     Manages connections to three databases: divisions, features, and places.

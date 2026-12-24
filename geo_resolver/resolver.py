@@ -384,6 +384,16 @@ class GeoResolver(BatchMixin):
     def model(self):
         return self._llm.model if self._llm else None
 
+    def collection(self, method, **kwargs):
+        if method not in ("list_children", "within", "bordering", "nearest"):
+            raise ValueError("Unknown method")
+        return getattr(self.db, method)(**kwargs)
+
+    def corridor(self, **kwargs):
+        from .routes import corridor
+
+        return corridor(self.db, **kwargs)
+
     def reverse_geocode(self, lat, lon):
         item = self.db.reverse_geocode(lat, lon)
         if item is None:

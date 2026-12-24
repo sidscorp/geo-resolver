@@ -11,6 +11,22 @@ DATA_DIR = os.environ.get(
 )
 
 
+def _source(con, path):
+    fields = dict(
+        (r[0], r[1])
+        for r in con.execute(
+            "DESCRIBE SELECT * FROM read_parquet(?)", [str(path)]
+        ).fetchall()
+    )
+    projection = (
+        "* REPLACE(ST_GeomFromWKB(geometry) AS geometry)"
+        if fields.get("geometry") == "BLOB"
+        else "*"
+    )
+    escaped = str(path).replace("'", "''")
+    return f"(SELECT {projection} FROM read_parquet('{escaped}'))"
+
+
 def build_divisions(directory):
     """Build divisions.duckdb from division parquet files."""
     db_path = os.path.join(directory, "divisions.duckdb")
@@ -40,7 +56,7 @@ def build_divisions(directory):
             wikidata,
             population,
             cartography.prominence as prominence
-        FROM read_parquet('{division_path}')
+        FROM {_source(con, division_path)}
     """)
     count = con.execute("SELECT count(*) FROM divisions").fetchone()[0]
     logger.info("  %d divisions", count)
@@ -61,7 +77,7 @@ def build_divisions(directory):
         SELECT
             division_id,
             ST_XMin(geometry) AS xmin, ST_XMax(geometry) AS xmax, ST_YMin(geometry) AS ymin, ST_YMax(geometry) AS ymax, ST_AsWKB(geometry) as geom_wkb
-        FROM read_parquet('{division_area_path}')
+        FROM {_source(con, division_area_path)}
         WHERE is_land = true
     """)
     count = con.execute("SELECT count(*) FROM division_areas").fetchone()[0]
@@ -99,7 +115,7 @@ def build_features(directory):
                 elevation,
                 ST_XMin(geometry) AS xmin, ST_XMax(geometry) AS xmax, ST_YMin(geometry) AS ymin, ST_YMax(geometry) AS ymax, ST_AsWKB(geometry) as geom_wkb,
                 ST_GeometryType(geometry) as geom_type
-            FROM read_parquet('{land_path}')
+            FROM {_source(con, land_path)}
         """)
         count = con.execute("SELECT count(*) FROM land_features").fetchone()[0]
         logger.info("  %d land features", count)
@@ -127,7 +143,7 @@ def build_features(directory):
                 wikidata,
                 ST_XMin(geometry) AS xmin, ST_XMax(geometry) AS xmax, ST_YMin(geometry) AS ymin, ST_YMax(geometry) AS ymax, ST_AsWKB(geometry) as geom_wkb,
                 ST_GeometryType(geometry) as geom_type
-            FROM read_parquet('{water_path}')
+            FROM {_source(con, water_path)}
         """)
         count = con.execute("SELECT count(*) FROM water_features").fetchone()[0]
         logger.info("  %d water features", count)
@@ -156,7 +172,7 @@ def build_features(directory):
                 wikidata,
                 ST_XMin(geometry) AS xmin, ST_XMax(geometry) AS xmax, ST_YMin(geometry) AS ymin, ST_YMax(geometry) AS ymax, ST_AsWKB(geometry) as geom_wkb,
                 ST_GeometryType(geometry) as geom_type
-            FROM read_parquet('{land_use_path}')
+            FROM {_source(con, land_use_path)}
         """)
         count = con.execute("SELECT count(*) FROM land_use_features").fetchone()[0]
         logger.info("  %d land use features", count)
@@ -194,6 +210,17 @@ def build_places(directory):
     con.execute("INSTALL spatial; LOAD spatial;")
 
     logger.info("Importing places (POIs)...")
+    category_field = (
+        "taxonomy"
+        if "taxonomy"
+        in [
+            row[0]
+            for row in con.execute(
+                "DESCRIBE SELECT * FROM read_parquet(?)", [place_path]
+            ).fetchall()
+        ]
+        else "categories"
+    )
     con.execute(f"""
         CREATE TABLE places AS
         SELECT
@@ -201,13 +228,13 @@ def build_places(directory):
             names.primary as name,
             names.common.en as name_en,
             lower(nfc_normalize(names.primary)) AS norm, lower(nfc_normalize(names.common.en)) AS norm_en,
-            categories.primary as category,
+            {category_field}.primary as category,
             confidence,
             addresses[1].country as country,
             addresses[1].region as region,
             addresses[1].locality as locality,
             ST_XMin(geometry) AS xmin, ST_XMax(geometry) AS xmax, ST_YMin(geometry) AS ymin, ST_YMax(geometry) AS ymax, ST_AsWKB(geometry) as geom_wkb
-        FROM read_parquet('{place_path}')
+        FROM {_source(con, place_path)}
     """)
     count = con.execute("SELECT count(*) FROM places").fetchone()[0]
     logger.info("  %d places", count)
@@ -227,7 +254,18 @@ def build_places(directory):
     con.close()
 
 
+def build_roads(directory):
+    with duckdb.connect(str(directory / "roads.duckdb")) as con:
+        con.execute("LOAD spatial")
+        con.execute(f"""CREATE TABLE roads AS WITH segments AS (
+        SELECT id,ST_AsWKB(geometry) geom_wkb,to_json(names) n,to_json(routes) r,to_json(subclass_rules) rules FROM {_source(con, directory / "segment.parquet")})
+        SELECT id,geom_wkb,unnest(list_concat([json_extract_string(n,'$.primary')],json_extract_string(r,'$[*].ref'))) AS alias FROM segments
+        WHERE NOT regexp_matches(coalesce(rules::VARCHAR,''),'ramp|link')""")
+        con.execute("CREATE INDEX road_alias ON roads(alias)")
+
+
 BUILDERS = {
+    "roads": build_roads,
     "divisions": build_divisions,
     "features": build_features,
     "places": build_places,
@@ -243,6 +281,7 @@ def build(root, release, sources):
         "divisions": ["division", "division_area"],
         "features": ["land", "water", "land_use"],
         "places": ["place"],
+        "roads": ["segment"],
     }
     themes = [t for source in sources for t in groups[source]]
 
