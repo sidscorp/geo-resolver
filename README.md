@@ -222,7 +222,10 @@ Handles are process-local (last eight, up to 16M characters each).
 ### Lookup performance
 
 Rebuild for NFC + lowercase exact name columns and envelope prefilters;
-legacy tables use computed normalization and exact geometry predicates.
+legacy tables probe the indexed raw-equality (`name = $exact`) fast path
+first and only fall back to computed `lower(nfc_normalize(...))` — and then
+ILIKE substring — when nothing matches exactly, so canonically-cased queries
+avoid the per-row normalization scan.
 `python tests/bench_lookup.py` compares 40k synthetic cells. On this VM warm
 reverse p50/p95 ms: WKB 11.73/11.97, envelopes 0.96/1.12, native R-tree
 0.52/0.62. Envelopes used 1.85 MB vs 1.59/5.52 MB respectively and retained

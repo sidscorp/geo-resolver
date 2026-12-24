@@ -107,6 +107,19 @@ class PlaceDB(Relations):
             return "(norm=lower(nfc_normalize($exact_name)) OR norm_en=lower(nfc_normalize($exact_name)))"
         return "(lower(nfc_normalize(name))=lower(nfc_normalize($exact_name)) OR lower(nfc_normalize(name_en))=lower(nfc_normalize($exact_name)))"
 
+    def exact_fast(self, table):
+        """Indexed raw-equality predicate for legacy tables, or None.
+
+        Schema-2 tables already probe the indexed norm/norm_en columns in a
+        single query, so they need no fast path. Legacy tables have plain ART
+        indexes on name/name_en; raw equality can use them, while the computed
+        lower(nfc_normalize(...)) form must evaluate the normalization per row
+        and degrades to a full scan on large tables.
+        """
+        if table in self.normalized:
+            return None
+        return "(name = $exact_name OR name_en = $exact_name)"
+
     def _resolve_context(self, context: str) -> tuple[str | None, str | None]:
         row = _fetch(
             self.con,
@@ -167,11 +180,16 @@ class PlaceDB(Relations):
         context: str | None,
         limit: int,
         use_ilike: bool,
+        name_cond: str | None = None,
     ) -> list[tuple]:
-        """Run a division search query, either exact-match or ILIKE."""
+        """Run a division search query, either exact-match or ILIKE.
+
+        *name_cond* overrides the exact-match predicate (used to try the
+        indexed raw-equality fast path before the computed normalized form).
+        """
         if use_ilike:
             name_cond = "(name ILIKE $name_pattern OR name_en ILIKE $name_pattern)"
-        else:
+        elif not name_cond:
             name_cond = self.exact("divisions")
 
         conditions = [name_cond]
@@ -227,7 +245,19 @@ class PlaceDB(Relations):
         limit: int = 5,
     ) -> list[Place]:
         """Search administrative divisions by name, with optional type and context filters."""
-        rows = self._search_divisions(name, place_type, context, limit, use_ilike=False)
+        # Legacy tables: probe the indexed raw-equality fast path first and
+        # only pay for the computed per-row normalization when nothing matches
+        # exactly. Canonically-cased queries therefore never scan.
+        fast_cond = self.exact_fast("divisions")
+        rows = (
+            self._search_divisions(
+                name, place_type, context, limit, use_ilike=False, name_cond=fast_cond
+            )
+            if fast_cond
+            else []
+        )
+        if not rows:
+            rows = self._search_divisions(name, place_type, context, limit, use_ilike=False)
         if not rows:
             rows = self._search_divisions(
                 name, place_type, context, limit, use_ilike=True
@@ -289,11 +319,16 @@ class PlaceDB(Relations):
         limit: int,
         use_ilike: bool,
         context_geom_wkb: bytes | None = None,
+        name_cond: str | None = None,
     ) -> list[tuple]:
-        """Run a feature search query, either exact-match or ILIKE."""
+        """Run a feature search query, either exact-match or ILIKE.
+
+        *name_cond* overrides the exact-match predicate (used to try the
+        indexed raw-equality fast path before the computed normalized form).
+        """
         if use_ilike:
             name_cond = "(name ILIKE $name_pattern OR name_en ILIKE $name_pattern)"
-        else:
+        elif not name_cond:
             name_cond = self.exact(table)
 
         conditions = [name_cond]
@@ -363,15 +398,32 @@ class PlaceDB(Relations):
 
         context_geom = self._resolve_context_geom(context) if context else None
 
-        rows = self._run_feature_query(
-            table,
-            class_column,
-            name,
-            class_value,
-            limit,
-            use_ilike=False,
-            context_geom_wkb=context_geom,
+        # Same legacy fast-path staging as divisions (see search_places).
+        fast_cond = self.exact_fast(table)
+        rows = (
+            self._run_feature_query(
+                table,
+                class_column,
+                name,
+                class_value,
+                limit,
+                use_ilike=False,
+                context_geom_wkb=context_geom,
+                name_cond=fast_cond,
+            )
+            if fast_cond
+            else []
         )
+        if not rows:
+            rows = self._run_feature_query(
+                table,
+                class_column,
+                name,
+                class_value,
+                limit,
+                use_ilike=False,
+                context_geom_wkb=context_geom,
+            )
         if not rows:
             rows = self._run_feature_query(
                 table,
@@ -487,11 +539,16 @@ class PlaceDB(Relations):
         limit: int,
         use_ilike: bool,
         context: str | None = None,
+        name_cond: str | None = None,
     ) -> list[tuple]:
-        """Run a POI search query, either exact-match or ILIKE."""
+        """Run a POI search query, either exact-match or ILIKE.
+
+        *name_cond* overrides the exact-match predicate (used to try the
+        indexed raw-equality fast path before the computed normalized form).
+        """
         if use_ilike:
             name_cond = "(name ILIKE $name_pattern OR name_en ILIKE $name_pattern)"
-        else:
+        elif not name_cond:
             name_cond = self.exact("places")
 
         conditions = [name_cond]
@@ -538,9 +595,19 @@ class PlaceDB(Relations):
         if self.places_con is None:
             return []
 
-        rows = self._run_pois_query(
-            name, category, limit, use_ilike=False, context=context
+        # Same legacy fast-path staging as divisions (see search_places).
+        fast_cond = self.exact_fast("places")
+        rows = (
+            self._run_pois_query(
+                name, category, limit, use_ilike=False, context=context, name_cond=fast_cond
+            )
+            if fast_cond
+            else []
         )
+        if not rows:
+            rows = self._run_pois_query(
+                name, category, limit, use_ilike=False, context=context
+            )
         if not rows:
             rows = self._run_pois_query(
                 name, category, limit, use_ilike=True, context=context

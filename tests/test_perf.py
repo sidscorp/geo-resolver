@@ -26,16 +26,23 @@ def test_cache(tmp_db):
             r.db, "_search_divisions", wraps=r.db._search_divisions
         ) as db:
             r.db.search_places("california")[0].name = "modified"
+            uncached = db.call_count
+            # An uncached search may run the raw fast-path probe plus the
+            # computed fallback, so only relative counts are asserted.
+            assert uncached >= 1
             assert (
                 r.db.search_places("california")[0].name == "California"
-                and db.call_count == 1
+                and db.call_count == uncached  # cache hit: no new queries
             )
             r.db.dataset["fingerprint"] = "other"
             r.db.search_places("california")
-            assert db.call_count == 2
+            bust = db.call_count
+            assert bust > uncached  # fingerprint change busts the cache
             r.db.search_places("Georgia")
+            after_georgia = db.call_count
+            assert after_georgia > bust  # different args query the DB again
             r.db.search_places("california")
-            assert db.call_count == 4
+            assert db.call_count > after_georgia  # evicted (cache_size=1)
             r.clear_cache()
             assert not r.cache.entries
 
