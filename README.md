@@ -132,3 +132,8 @@ queries raise `geo_resolver.errors.NoMatch` (HTTP 404 or SSE error code
 `no_match`), never a guessed largest candidate. Auto mode checks literal
 names before splitting operators. Explicit point distances replace default radii.
 Custom base URLs select OpenAI-compatible transport unless a provider is explicit.
+
+`pytest -qs tests/test_quality.py` runs golden v1 offline with synthetic MIT
+fixtures and scripted calls (requires the DuckDB spatial extension installed).
+IoU and relative area error use coordinate space. Latencies are descriptive
+(four cases, nearest-rank p95); set PRICE_PER_MILLION for blended token cost.

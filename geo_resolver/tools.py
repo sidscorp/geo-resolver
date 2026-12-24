@@ -1,3 +1,4 @@
+from .models import operation, source_node
 import json
 import logging
 from shapely import Geometry
@@ -286,6 +287,7 @@ class ToolExecutor:
         self.db = db
         self.geometries: dict[str, Geometry] = {}
         self.final_id: str | None = None
+        self.nodes = {}
         self._counter = 0
 
     def _store(self, geom: Geometry) -> str:
@@ -305,6 +307,15 @@ class ToolExecutor:
 
     def execute(self, name: str, args: dict) -> str:
         """Dispatch a tool call by *name* with *args*, returning a JSON string."""
+        result = self._dispatch(name,args)
+        if name in {"union","intersection","difference","buffer","directional_subset"}:
+            gid = json.loads(result).get('geometry_id')
+            if gid:
+                ids = args.get('geometry_ids') or [args[k] for k in ('geometry_id','geometry_id_a','geometry_id_b') if k in args]
+                self.nodes[gid] = operation(name,[self.nodes.get(i,{}) for i in ids],**{k:v for k,v in args.items() if not k.startswith('geometry_id')})
+        return result
+
+    def _dispatch(self,name,args):
         try:
             if name == "search_places":
                 return self._search_places(**args)
@@ -340,6 +351,7 @@ class ToolExecutor:
             entry = item.to_dict()
             if item.geometry is not None:
                 gid = self._store(item.geometry)
+                self.nodes[gid] = source_node(item)
                 entry["geometry_id"] = gid
             if add_buffer_hint:
                 entry["suggested_buffer_km"] = POI_BUFFER_KM.get(item.feature_class, 0.3)

@@ -1,3 +1,4 @@
+from .models import operation, source_node
 from .errors import NoMatch
 """Direct resolver — resolve geographic queries without an LLM.
 
@@ -223,7 +224,7 @@ class DirectResolver:
                 raise NoMatch(f"Could not resolve '{entity_name}'")
             geom = spatial_ops.directional_subset(result.geometry, direction)
             _emit({"type": "spatial", "message": f"Applied directional_subset: {direction}"})
-            return ResolverResult(query=query, geometry=geom, steps=steps)
+            return ResolverResult(query=query, geometry=geom, steps=steps, provenance=operation("directional_subset",[result.provenance],direction=direction))
 
         # Check for buffer modifier
         buf_match = _BUFFER_RE.match(query.strip())
@@ -236,7 +237,7 @@ class DirectResolver:
                 raise NoMatch(f"Could not resolve '{entity_name}'")
             geom = spatial_ops.buffer_km(result.geometry, distance_km)
             _emit({"type": "spatial", "message": f"Applied buffer: {distance_km}km"})
-            return ResolverResult(query=query, geometry=geom, steps=steps)
+            return ResolverResult(query=query, geometry=geom, steps=steps, provenance=operation("buffer",[result.provenance],distance_km=distance_km))
 
         # Simple entity lookup
         result = self._search_all(query.strip(), _emit, steps)
@@ -302,11 +303,13 @@ class DirectResolver:
         best_type, best, best_score = candidates[0]
         _emit({"type": "select", "message": f"Selected: {best.name} (score={best_score:.2f}, type={best_type})"})
 
+        node = source_node(best)
         geom = best.geometry
         # Buffer points
         if default_buffer and isinstance(best, Feature) and best.is_point:
             buffer_km_val = POI_BUFFER_KM.get(best.feature_class, 0.3)
+            node = operation("buffer",[node],distance_km=buffer_km_val)
             geom = spatial_ops.buffer_km(geom, buffer_km_val)
             _emit({"type": "spatial", "message": f"Buffered point by {buffer_km_val}km"})
 
-        return ResolverResult(query=name, geometry=geom, steps=steps)
+        return ResolverResult(query=name, geometry=geom, steps=steps, provenance=node)

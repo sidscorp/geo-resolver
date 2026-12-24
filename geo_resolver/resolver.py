@@ -257,7 +257,7 @@ class LLMResolver:
 
         return ResolverResult(
             query=query, geometry=geometry, steps=steps, usage=usage,
-            iteration_usage=iteration_usages, model=self.model,
+            iteration_usage=iteration_usages, model=self.model, provenance=executor.nodes[executor.final_id],
         )
 
     async def resolve_async(

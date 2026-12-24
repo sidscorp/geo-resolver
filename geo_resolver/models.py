@@ -108,13 +108,25 @@ class ResolverResult:
     usage: TokenUsage = field(default_factory=TokenUsage)
     iteration_usage: list[TokenUsage] = field(default_factory=list)
     model: str | None = None
+    provenance: dict = field(default_factory=dict)
+    dataset: dict = field(default_factory=dict)
+    alternatives: list[dict] = field(default_factory=list)
+
+    @property
+    def source_ids(self):
+        def walk(node):
+            if node.get('op')=='source':
+                yield node['id']
+            for child in node.get('inputs',[]):
+                yield from walk(child)
+        return list(walk(self.provenance))
 
     @property
     def geojson(self) -> dict:
         """Return the geometry as a GeoJSON Feature dict."""
         return {
             "type": "Feature",
-            "properties": {"query": self.query},
+            "properties": {"query": self.query,"provenance":self.provenance,"dataset":self.dataset,"alternatives":self.alternatives},
             "geometry": mapping(self.geometry),
         }
 
@@ -134,3 +146,29 @@ class ResolverResult:
         """Write the GeoJSON Feature to *path*."""
         with open(path, "w") as f:
             json.dump(self.geojson, f, indent=2)
+
+
+def source_node(item):
+    return {'op':'source','source':getattr(item,'source','division'),**item.to_dict()}
+
+
+def operation(op, inputs, **params):
+    node = dict(op=op,inputs=inputs,params=params)
+    if op in ('directional_subset','buffer'):
+        node['approximate']=True
+    if op=='directional_subset':
+        params.setdefault('policy','full')
+    return node
+
+
+def replay(node, lookup):
+    """Evaluate a provenance tree against lookup(source, id) -> Shapely geometry."""
+    from . import spatial_ops as ops
+    op=node['op']
+    if op=='source':
+        return lookup(node['source'],node['id'])
+    inputs=[replay(child,lookup) for child in node['inputs']]
+    if op=='union':
+        return ops.union(inputs)
+    fn={'buffer':ops.buffer_km,'directional_subset':ops.directional_subset,'difference':ops.difference,'intersection':ops.intersection}[op]
+    return fn(*inputs,**node['params'])
