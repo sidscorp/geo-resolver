@@ -62,7 +62,7 @@ def log_request(
         (
             time.time(), query, mode, model,
             prompt_tokens, completion_tokens, total_tokens,
-            latency_s, status, error,
+            latency_s, status, "failed" if error else None,
         ),
     )
     conn.commit()
