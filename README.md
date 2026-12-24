@@ -222,12 +222,13 @@ Handles are process-local (last eight, up to 16M characters each).
 ### Lookup performance
 
 Rebuild for NFC + lowercase exact name columns and envelope prefilters;
-legacy tables answer exact searches with a builtin-only probe — indexed
-raw equality plus `lower()` case folding in one scan — and only run the
-computed `lower(nfc_normalize(...))` form for non-ASCII queries the probe
-missed (for pure-ASCII queries it cannot add rows), with the ILIKE
-substring scan as the final fallback. Canonically-cased and case-variant
-queries therefore avoid the per-row normalization scan entirely.
+legacy tables stage exact searches from cheapest to richest: an indexed
+raw-equality probe (the pre-normalization predicate), then a `lower()`
+case-folding probe for case variants, then the computed
+`lower(nfc_normalize(...))` form for non-ASCII queries the probes missed
+(for pure-ASCII queries it cannot add rows), with the ILIKE substring
+scan as the final fallback. Canonically-cased queries therefore match the
+pre-normalization exact stage without any per-row normalization.
 `python tests/bench_lookup.py` compares 40k synthetic cells. On this VM warm
 reverse p50/p95 ms: WKB 11.73/11.97, envelopes 0.96/1.12, native R-tree
 0.52/0.62. Envelopes used 1.85 MB vs 1.59/5.52 MB respectively and retained
