@@ -208,3 +208,19 @@ With `.[mcp]`, configure `{"mcpServers":{"geo":{"command":"geo-resolve","args":[
 For remote add `--endpoint` and URL to args. `resolve` defaults to strict direct;
 read large results using `geometry(handle,offset)` until next_offset equals length.
 Handles are process-local (last eight, up to 16M characters each).
+
+### Lookup performance
+
+Rebuild for NFC + lowercase exact name columns and envelope prefilters;
+legacy tables use computed normalization and exact geometry predicates.
+`python tests/bench_lookup.py` compares 40k synthetic cells. On this VM warm
+reverse p50/p95 ms: WKB 11.73/11.97, envelopes 0.96/1.12, native R-tree
+0.52/0.62. Envelopes used 1.85 MB vs 1.59/5.52 MB respectively and retained
+WKB compatibility. Single normalized index probe p50 0.23 vs substring scan
+1.83 ms; combined multilingual predicates may still scan. Not global timings.
+
+`GeoResolver(...,cache_size=64,cache_ttl=300,search_workers=3)` enables
+per-instance in-memory result and entity caches (entries, seconds; disabled by
+default) and independent model searches (1–4, default serial; four shared
+worker threads). Fixture turn: 11 ms serial vs 6 ms parallel in one run.
+`clear_cache()` invalidates both. Reopen the resolver after dataset changes.

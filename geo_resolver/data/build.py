@@ -32,6 +32,7 @@ def build_divisions(directory):
             id,
             names.primary as name,
             names.common.en as name_en,
+            lower(nfc_normalize(names.primary)) AS norm, lower(nfc_normalize(names.common.en)) AS norm_en,
             subtype,
             country,
             region,
@@ -47,6 +48,9 @@ def build_divisions(directory):
     logger.info("Creating division indexes...")
     con.execute("CREATE INDEX idx_div_name ON divisions(name)")
     con.execute("CREATE INDEX idx_div_name_en ON divisions(name_en)")
+    con.execute(
+        "CREATE INDEX idx_div_name_en_n ON divisions(norm); CREATE INDEX idx_div_name_en_e ON divisions(norm_en)"
+    )
     con.execute("CREATE INDEX idx_div_subtype ON divisions(subtype)")
     con.execute("CREATE INDEX idx_div_country ON divisions(country)")
     con.execute("CREATE INDEX idx_div_prominence ON divisions(prominence)")
@@ -56,7 +60,7 @@ def build_divisions(directory):
         CREATE TABLE division_areas AS
         SELECT
             division_id,
-            ST_AsWKB(geometry) as geom_wkb
+            ST_XMin(geometry) AS xmin, ST_XMax(geometry) AS xmax, ST_YMin(geometry) AS ymin, ST_YMax(geometry) AS ymax, ST_AsWKB(geometry) as geom_wkb
         FROM read_parquet('{division_area_path}')
         WHERE is_land = true
     """)
@@ -89,10 +93,11 @@ def build_features(directory):
                 id,
                 names.primary as name,
                 names.common.en as name_en,
+            lower(nfc_normalize(names.primary)) AS norm, lower(nfc_normalize(names.common.en)) AS norm_en,
                 class,
                 wikidata,
                 elevation,
-                ST_AsWKB(geometry) as geom_wkb,
+                ST_XMin(geometry) AS xmin, ST_XMax(geometry) AS xmax, ST_YMin(geometry) AS ymin, ST_YMax(geometry) AS ymax, ST_AsWKB(geometry) as geom_wkb,
                 ST_GeometryType(geometry) as geom_type
             FROM read_parquet('{land_path}')
         """)
@@ -100,6 +105,9 @@ def build_features(directory):
         logger.info("  %d land features", count)
         con.execute("CREATE INDEX idx_land_name ON land_features(name)")
         con.execute("CREATE INDEX idx_land_name_en ON land_features(name_en)")
+        con.execute(
+            "CREATE INDEX idx_land_name_en_n ON land_features(norm); CREATE INDEX idx_land_name_en_e ON land_features(norm_en)"
+        )
         con.execute("CREATE INDEX idx_land_class ON land_features(class)")
         tables_built += 1
     else:
@@ -114,9 +122,10 @@ def build_features(directory):
                 id,
                 names.primary as name,
                 names.common.en as name_en,
+            lower(nfc_normalize(names.primary)) AS norm, lower(nfc_normalize(names.common.en)) AS norm_en,
                 class,
                 wikidata,
-                ST_AsWKB(geometry) as geom_wkb,
+                ST_XMin(geometry) AS xmin, ST_XMax(geometry) AS xmax, ST_YMin(geometry) AS ymin, ST_YMax(geometry) AS ymax, ST_AsWKB(geometry) as geom_wkb,
                 ST_GeometryType(geometry) as geom_type
             FROM read_parquet('{water_path}')
         """)
@@ -124,6 +133,9 @@ def build_features(directory):
         logger.info("  %d water features", count)
         con.execute("CREATE INDEX idx_water_name ON water_features(name)")
         con.execute("CREATE INDEX idx_water_name_en ON water_features(name_en)")
+        con.execute(
+            "CREATE INDEX idx_water_name_en_n ON water_features(norm); CREATE INDEX idx_water_name_en_e ON water_features(norm_en)"
+        )
         con.execute("CREATE INDEX idx_water_class ON water_features(class)")
         tables_built += 1
     else:
@@ -138,10 +150,11 @@ def build_features(directory):
                 id,
                 names.primary as name,
                 names.common.en as name_en,
+            lower(nfc_normalize(names.primary)) AS norm, lower(nfc_normalize(names.common.en)) AS norm_en,
                 subtype,
                 class,
                 wikidata,
-                ST_AsWKB(geometry) as geom_wkb,
+                ST_XMin(geometry) AS xmin, ST_XMax(geometry) AS xmax, ST_YMin(geometry) AS ymin, ST_YMax(geometry) AS ymax, ST_AsWKB(geometry) as geom_wkb,
                 ST_GeometryType(geometry) as geom_type
             FROM read_parquet('{land_use_path}')
         """)
@@ -149,6 +162,9 @@ def build_features(directory):
         logger.info("  %d land use features", count)
         con.execute("CREATE INDEX idx_lu_name ON land_use_features(name)")
         con.execute("CREATE INDEX idx_lu_name_en ON land_use_features(name_en)")
+        con.execute(
+            "CREATE INDEX idx_lu_name_en_n ON land_use_features(norm); CREATE INDEX idx_lu_name_en_e ON land_use_features(norm_en)"
+        )
         con.execute("CREATE INDEX idx_lu_subtype ON land_use_features(subtype)")
         tables_built += 1
     else:
@@ -184,12 +200,13 @@ def build_places(directory):
             id,
             names.primary as name,
             names.common.en as name_en,
+            lower(nfc_normalize(names.primary)) AS norm, lower(nfc_normalize(names.common.en)) AS norm_en,
             categories.primary as category,
             confidence,
             addresses[1].country as country,
             addresses[1].region as region,
             addresses[1].locality as locality,
-            ST_AsWKB(geometry) as geom_wkb
+            ST_XMin(geometry) AS xmin, ST_XMax(geometry) AS xmax, ST_YMin(geometry) AS ymin, ST_YMax(geometry) AS ymax, ST_AsWKB(geometry) as geom_wkb
         FROM read_parquet('{place_path}')
     """)
     count = con.execute("SELECT count(*) FROM places").fetchone()[0]
@@ -198,6 +215,9 @@ def build_places(directory):
     logger.info("Creating place indexes...")
     con.execute("CREATE INDEX idx_place_name ON places(name)")
     con.execute("CREATE INDEX idx_place_name_en ON places(name_en)")
+    con.execute(
+        "CREATE INDEX idx_place_name_en_n ON places(norm); CREATE INDEX idx_place_name_en_e ON places(norm_en)"
+    )
     con.execute("CREATE INDEX idx_place_category ON places(category)")
     con.execute("CREATE INDEX idx_place_confidence ON places(confidence)")
     con.execute("CREATE INDEX idx_place_country ON places(country)")

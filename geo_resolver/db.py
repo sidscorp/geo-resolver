@@ -1,3 +1,27 @@
+from functools import wraps
+from .cache import Cache
+
+
+def cached(fn):
+    @wraps(fn)
+    def wrapper(self, *args, **kwargs):
+        key = (
+            self.dataset.get("fingerprint"),
+            fn.__name__,
+            args,
+            tuple(sorted(kwargs.items())),
+        )
+        hit = self.cache.get(key)
+        if hit is not None:
+            return hit
+        value = fn(self, *args, **kwargs)
+        if value:
+            self.cache.put(key, value)
+        return value
+
+    return wrapper
+
+
 import logging
 import os
 import duckdb
@@ -6,7 +30,9 @@ from .models import Place, Feature
 
 logger = logging.getLogger(__name__)
 
-_VALID_FEATURE_TABLES = frozenset({"land_features", "water_features", "land_use_features"})
+_VALID_FEATURE_TABLES = frozenset(
+    {"land_features", "water_features", "land_use_features"}
+)
 _VALID_COLUMNS = frozenset({"class", "subtype", "category"})
 
 
@@ -27,11 +53,12 @@ class PlaceDB:
 
     def __init__(self, data_dir: str):
         """Open database connections from *data_dir*."""
-        from .data.snapshot import active,metadata
+        from .data.snapshot import active, metadata
+
         data_dir = active(data_dir)
         self.dataset = metadata(data_dir)
         self.data_dir = str(data_dir)
-        self._context_geom_cache = {}
+        self.cache = Cache(64, 300)
 
         db_path = os.path.join(data_dir, "divisions.duckdb")
         if not os.path.exists(db_path):
@@ -43,8 +70,11 @@ class PlaceDB:
         self.con = duckdb.connect(db_path, read_only=True)
         self.con.execute("INSTALL spatial; LOAD spatial;")
 
-        self.columns={row[0] for row in _fetch(self.con,'DESCRIBE divisions')}
-        self.extra=', '.join('d.'+c if c in self.columns else 'NULL' for c in ('parent_division_id','wikidata'))
+        self.columns = {row[0] for row in _fetch(self.con, "DESCRIBE divisions")}
+        self.extra = ", ".join(
+            "d." + c if c in self.columns else "NULL"
+            for c in ("parent_division_id", "wikidata")
+        )
         features_path = os.path.join(data_dir, "features.duckdb")
         self.features_con = None
         if os.path.exists(features_path):
@@ -59,15 +89,35 @@ class PlaceDB:
             self.places_con.execute("INSTALL spatial; LOAD spatial;")
             logger.info("Loaded places database")
 
+        self.normalized = set()
+        self.envelopes = set()
+        for con in (self.con, self.features_con, self.places_con):
+            if con is not None:
+                for table, column in _fetch(
+                    con,
+                    "SELECT table_name,column_name FROM information_schema.columns WHERE column_name IN ('norm','xmin')",
+                ):
+                    (self.normalized if column == "norm" else self.envelopes).add(table)
+
+    def exact(self, table):
+        if table in self.normalized:
+            return "(norm=lower(nfc_normalize($exact_name)) OR norm_en=lower(nfc_normalize($exact_name)))"
+        return "(lower(nfc_normalize(name))=lower(nfc_normalize($exact_name)) OR lower(nfc_normalize(name_en))=lower(nfc_normalize($exact_name)))"
+
     def _resolve_context(self, context: str) -> tuple[str | None, str | None]:
-        row = _fetch(self.con, """
+        row = _fetch(
+            self.con,
+            """
             SELECT subtype, country, region
             FROM divisions
             WHERE (name = $ctx OR name_en = $ctx)
             AND subtype IN ('country', 'region')
             ORDER BY CASE subtype WHEN 'region' THEN 0 ELSE 1 END
             LIMIT 1
-        """, {"ctx": context}, one=True)
+        """,
+            {"ctx": context},
+            one=True,
+        )
 
         if row is None:
             return None, None
@@ -77,7 +127,7 @@ class PlaceDB:
             return country, None
         return country, region
 
-
+    @cached
     def _resolve_context_geom(self, context: str) -> bytes | None:
         """Resolve a context string to a WKB geometry for spatial filtering.
 
@@ -85,12 +135,9 @@ class PlaceDB:
         corresponding area geometry, and returns its WKB bytes.
         Results are cached for the lifetime of this PlaceDB instance.
         """
-        if not hasattr(self, "_context_geom_cache"):
-            self._context_geom_cache: dict[str, bytes | None] = {}
-        if context in self._context_geom_cache:
-            return self._context_geom_cache[context]
-
-        row = _fetch(self.con, """
+        row = _fetch(
+            self.con,
+            """
             SELECT a.geom_wkb
             FROM divisions d
             JOIN division_areas a ON a.division_id = d.id
@@ -101,10 +148,13 @@ class PlaceDB:
                 WHEN 'country' THEN 4 ELSE 5 END,
                 d.prominence DESC NULLS LAST
             LIMIT 1
-        """, {"ctx": context}, one=True)
+        """,
+            {"ctx": context},
+            one=True,
+        )
 
         result = bytes(row[0]) if row and row[0] else None
-        self._context_geom_cache[context] = result
+
         return result
 
     def _search_divisions(
@@ -119,7 +169,7 @@ class PlaceDB:
         if use_ilike:
             name_cond = "(name ILIKE $name_pattern OR name_en ILIKE $name_pattern)"
         else:
-            name_cond = "(name = $exact_name OR name_en = $exact_name)"
+            name_cond = self.exact("divisions")
 
         conditions = [name_cond]
         params: dict[str, object] = {"exact_name": name, "limit": limit}
@@ -160,11 +210,12 @@ class PlaceDB:
                     WHEN 'neighborhood' THEN 6 ELSE 7 END,
                 prominence DESC NULLS LAST,
                 population DESC NULLS LAST,
-                LENGTH(COALESCE(name_en, name)) ASC
+                LENGTH(COALESCE(name_en, name)) ASC,id
             LIMIT $limit
         """
         return _fetch(self.con, query, params, one=False)
 
+    @cached
     def search_places(
         self,
         name: str,
@@ -175,23 +226,32 @@ class PlaceDB:
         """Search administrative divisions by name, with optional type and context filters."""
         rows = self._search_divisions(name, place_type, context, limit, use_ilike=False)
         if not rows:
-            rows = self._search_divisions(name, place_type, context, limit, use_ilike=True)
+            rows = self._search_divisions(
+                name, place_type, context, limit, use_ilike=True
+            )
         if not rows:
             return []
 
         matched_ids = [r[0] for r in rows]
-        geom_rows = _fetch(self.con, """
+        geom_rows = _fetch(
+            self.con,
+            """
             SELECT division_id, geom_wkb
             FROM division_areas
             WHERE division_id = ANY($ids)
-        """, {"ids": matched_ids}, one=False)
+        """,
+            {"ids": matched_ids},
+            one=False,
+        )
         geom_map = {}
         for div_id, geom_wkb_data in geom_rows:
             if geom_wkb_data is not None:
                 try:
                     geom_map[div_id] = wkb.loads(bytes(geom_wkb_data))
                 except Exception:
-                    logger.warning("Failed to parse WKB for division %s", div_id, exc_info=True)
+                    logger.warning(
+                        "Failed to parse WKB for division %s", div_id, exc_info=True
+                    )
 
         results = []
         for row in rows:
@@ -200,17 +260,21 @@ class PlaceDB:
             if geom is not None:
                 c = geom.centroid
                 centroid = (round(c.y, 4), round(c.x, 4))
-            results.append(Place(
-                id=row[0],
-                name=row[1],
-                subtype=row[2],
-                country=row[3],
-                region=row[4],
-                geometry=geom,
-                population=row[5],
-                prominence=row[6],parent_id=row[7],wikidata=row[8],
-                centroid=centroid,
-            ))
+            results.append(
+                Place(
+                    id=row[0],
+                    name=row[1],
+                    subtype=row[2],
+                    country=row[3],
+                    region=row[4],
+                    geometry=geom,
+                    population=row[5],
+                    prominence=row[6],
+                    parent_id=row[7],
+                    wikidata=row[8],
+                    centroid=centroid,
+                )
+            )
         return results
 
     def _run_feature_query(
@@ -227,7 +291,7 @@ class PlaceDB:
         if use_ilike:
             name_cond = "(name ILIKE $name_pattern OR name_en ILIKE $name_pattern)"
         else:
-            name_cond = "(name = $exact_name OR name_en = $exact_name)"
+            name_cond = self.exact(table)
 
         conditions = [name_cond]
         params: dict[str, object] = {"exact_name": name, "limit": limit}
@@ -243,6 +307,12 @@ class PlaceDB:
                 "ST_Intersects(ST_GeomFromWKB(geom_wkb), ST_GeomFromWKB($context_geom))"
             )
             params["context_geom"] = context_geom_wkb
+            if table in self.envelopes:
+                x, y, X, Y = wkb.loads(context_geom_wkb).bounds
+                conditions.append(
+                    "xmin<=$east AND xmax>=$west AND ymin<=$north AND ymax>=$south"
+                )
+                params.update(west=x, south=y, east=X, north=Y)
 
         where = " AND ".join(conditions)
 
@@ -264,7 +334,7 @@ class PlaceDB:
                      WHEN name ILIKE $exact_name OR name_en ILIKE $exact_name THEN 1
                      ELSE 2 END,
                 CASE WHEN wikidata IS NOT NULL THEN 0 ELSE 1 END,
-                LENGTH(COALESCE(name_en, name)) ASC
+                LENGTH(COALESCE(name_en, name)) ASC,id
             LIMIT $limit
         """
         return _fetch(self.features_con, query, params, one=False)
@@ -290,9 +360,25 @@ class PlaceDB:
 
         context_geom = self._resolve_context_geom(context) if context else None
 
-        rows = self._run_feature_query(table, class_column, name, class_value, limit, use_ilike=False, context_geom_wkb=context_geom)
+        rows = self._run_feature_query(
+            table,
+            class_column,
+            name,
+            class_value,
+            limit,
+            use_ilike=False,
+            context_geom_wkb=context_geom,
+        )
         if not rows:
-            rows = self._run_feature_query(table, class_column, name, class_value, limit, use_ilike=True, context_geom_wkb=context_geom)
+            rows = self._run_feature_query(
+                table,
+                class_column,
+                name,
+                class_value,
+                limit,
+                use_ilike=True,
+                context_geom_wkb=context_geom,
+            )
 
         results = []
         for row in rows:
@@ -301,7 +387,9 @@ class PlaceDB:
                 try:
                     geom = wkb.loads(bytes(row[3]))
                 except Exception:
-                    logger.warning("Failed to parse WKB for %s %s", source, row[0], exc_info=True)
+                    logger.warning(
+                        "Failed to parse WKB for %s %s", source, row[0], exc_info=True
+                    )
 
             centroid = None
             if geom is not None:
@@ -317,50 +405,76 @@ class PlaceDB:
             elif table in ("water_features", "land_use_features"):
                 wikidata = row[5] if len(row) > 5 else None
 
-            results.append(Feature(
-                id=row[0],
-                name=row[1],
-                source=source,
-                feature_class=row[2],
-                geometry=geom,
-                geom_type=row[4],
-                wikidata=wikidata,
-                elevation=elevation,
-                centroid=centroid,
-            ))
+            results.append(
+                Feature(
+                    id=row[0],
+                    name=row[1],
+                    source=source,
+                    feature_class=row[2],
+                    geometry=geom,
+                    geom_type=row[4],
+                    wikidata=wikidata,
+                    elevation=elevation,
+                    centroid=centroid,
+                )
+            )
         return results
 
+    @cached
     def search_land_features(
-        self, name: str, feature_class: str | None = None,
-        context: str | None = None, limit: int = 5,
+        self,
+        name: str,
+        feature_class: str | None = None,
+        context: str | None = None,
+        limit: int = 5,
     ) -> list[Feature]:
         """Search natural land features (islands, mountains, peaks, etc.)."""
         return self._search_feature_table(
-            "land_features", "land", name,
-            class_column="class", class_value=feature_class,
-            context=context, limit=limit,
+            "land_features",
+            "land",
+            name,
+            class_column="class",
+            class_value=feature_class,
+            context=context,
+            limit=limit,
         )
 
+    @cached
     def search_water_features(
-        self, name: str, feature_class: str | None = None,
-        context: str | None = None, limit: int = 5,
+        self,
+        name: str,
+        feature_class: str | None = None,
+        context: str | None = None,
+        limit: int = 5,
     ) -> list[Feature]:
         """Search water features (lakes, rivers, bays, etc.)."""
         return self._search_feature_table(
-            "water_features", "water", name,
-            class_column="class", class_value=feature_class,
-            context=context, limit=limit,
+            "water_features",
+            "water",
+            name,
+            class_column="class",
+            class_value=feature_class,
+            context=context,
+            limit=limit,
         )
 
+    @cached
     def search_land_use(
-        self, name: str, subtype: str | None = None,
-        context: str | None = None, limit: int = 5,
+        self,
+        name: str,
+        subtype: str | None = None,
+        context: str | None = None,
+        limit: int = 5,
     ) -> list[Feature]:
         """Search land-use areas (parks, protected areas, cemeteries, etc.)."""
         return self._search_feature_table(
-            "land_use_features", "land_use", name,
-            class_column="subtype", class_value=subtype,
-            context=context, limit=limit,
+            "land_use_features",
+            "land_use",
+            name,
+            class_column="subtype",
+            class_value=subtype,
+            context=context,
+            limit=limit,
         )
 
     def _run_pois_query(
@@ -375,7 +489,7 @@ class PlaceDB:
         if use_ilike:
             name_cond = "(name ILIKE $name_pattern OR name_en ILIKE $name_pattern)"
         else:
-            name_cond = "(name = $exact_name OR name_en = $exact_name)"
+            name_cond = self.exact("places")
 
         conditions = [name_cond]
         params: dict[str, object] = {"exact_name": name, "limit": limit}
@@ -404,22 +518,30 @@ class PlaceDB:
                      WHEN name ILIKE $exact_name OR name_en ILIKE $exact_name THEN 1
                      ELSE 2 END,
                 confidence DESC NULLS LAST,
-                LENGTH(COALESCE(name_en, name)) ASC
+                LENGTH(COALESCE(name_en, name)) ASC,id
             LIMIT $limit
         """
         return _fetch(self.places_con, query, params, one=False)
 
+    @cached
     def search_pois(
-        self, name: str, category: str | None = None, limit: int = 5,
+        self,
+        name: str,
+        category: str | None = None,
+        limit: int = 5,
         context: str | None = None,
     ) -> list[Feature]:
         """Search POIs. Always returns is_point=True."""
         if self.places_con is None:
             return []
 
-        rows = self._run_pois_query(name, category, limit, use_ilike=False, context=context)
+        rows = self._run_pois_query(
+            name, category, limit, use_ilike=False, context=context
+        )
         if not rows:
-            rows = self._run_pois_query(name, category, limit, use_ilike=True, context=context)
+            rows = self._run_pois_query(
+                name, category, limit, use_ilike=True, context=context
+            )
         results = []
         for row in rows:
             geom = None
@@ -427,57 +549,87 @@ class PlaceDB:
                 try:
                     geom = wkb.loads(bytes(row[3]))
                 except Exception:
-                    logger.warning("Failed to parse WKB for place %s", row[0], exc_info=True)
+                    logger.warning(
+                        "Failed to parse WKB for place %s", row[0], exc_info=True
+                    )
 
             centroid = None
             if geom is not None:
                 c = geom.centroid
                 centroid = (round(c.y, 4), round(c.x, 4))
 
-            results.append(Feature(
-                id=row[0],
-                name=row[1],
-                source="place",
-                feature_class=row[2] or "unknown",
-                geometry=geom,
-                geom_type="Point",
-                is_point=True,
-                confidence=row[4],
-                country=row[5],
-                region=row[6],
-                locality=row[7],
-                centroid=centroid,
-            ))
+            results.append(
+                Feature(
+                    id=row[0],
+                    name=row[1],
+                    source="place",
+                    feature_class=row[2] or "unknown",
+                    geometry=geom,
+                    geom_type="Point",
+                    is_point=True,
+                    confidence=row[4],
+                    country=row[5],
+                    region=row[6],
+                    locality=row[7],
+                    centroid=centroid,
+                )
+            )
         return results
 
-    def reverse_geocode(self, lat: float, lon: float) -> 'Place | None':
+    def reverse_geocode(self, lat: float, lon: float) -> "Place | None":
         """Return the smallest division containing the given point."""
         from shapely.geometry import Point as ShapelyPoint
-        if not (-90<=lat<=90 and -180<=lon<=180): raise ValueError("Invalid latitude or longitude")
+
+        if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+            raise ValueError("Invalid latitude or longitude")
+        prefilter = ""
+        coords = {}
+        if "division_areas" in self.envelopes:
+            prefilter = (
+                "$lon BETWEEN a.xmin AND a.xmax AND $lat BETWEEN a.ymin AND a.ymax AND "
+            )
+            coords = dict(lon=lon, lat=lat)
         point_wkb = wkb.dumps(ShapelyPoint(lon, lat))
-        row = _fetch(self.con, f"""
+        row = _fetch(
+            self.con,
+            f"""
             SELECT d.id, COALESCE(d.name_en, d.name), d.subtype, d.country, d.region,
                    d.population, d.prominence,{self.extra}
             FROM division_areas a
             JOIN divisions d ON d.id = a.division_id
-            WHERE ST_Covers(ST_GeomFromWKB(a.geom_wkb), ST_GeomFromWKB($pt))
+            WHERE {prefilter} ST_Covers(ST_GeomFromWKB(a.geom_wkb), ST_GeomFromWKB($pt))
             ORDER BY CASE d.subtype
                 WHEN 'neighborhood' THEN 0 WHEN 'borough' THEN 1
                 WHEN 'locality' THEN 2 WHEN 'localadmin' THEN 3
                 WHEN 'county' THEN 4 WHEN 'region' THEN 5
                 WHEN 'country' THEN 6 ELSE 7 END,d.id
             LIMIT 1
-        """, {"pt": point_wkb}, one=True)
+        """,
+            {"pt": point_wkb, **coords},
+            one=True,
+        )
         if row is None:
             return None
-        return Place(id=row[0], name=row[1], subtype=row[2], country=row[3],
-                     region=row[4], geometry=None, population=row[5], prominence=row[6],parent_id=row[7],wikidata=row[8])
+        return Place(
+            id=row[0],
+            name=row[1],
+            subtype=row[2],
+            country=row[3],
+            region=row[4],
+            geometry=None,
+            population=row[5],
+            prominence=row[6],
+            parent_id=row[7],
+            wikidata=row[8],
+        )
 
     def get_subtypes(self) -> list[str]:
         """Return all distinct division subtypes in the database."""
-        rows = _fetch(self.con,
-            "SELECT DISTINCT subtype FROM divisions ORDER BY subtype"
-        , one=False)
+        rows = _fetch(
+            self.con,
+            "SELECT DISTINCT subtype FROM divisions ORDER BY subtype",
+            one=False,
+        )
         return [r[0] for r in rows]
 
     def close(self):
