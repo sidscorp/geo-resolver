@@ -39,6 +39,12 @@ visual = ["contextily", "matplotlib", "geopandas"]
 mcp = ["mcp>=1.12,<2"]
 remote = ["httpx>=0.27,<1"]
 tables = ["geopandas>=1", "polars>=1"]
+# Same API as [tables] but with polars-lts-cpu, whose wheels are built
+# without the newer SIMD instructions that make the standard polars wheel
+# abort on import on older x86-64 hosts. Install [tables] OR
+# [tables-lts-cpu] — never both in one environment, because both provide
+# the "polars" package.
+tables-lts-cpu = ["geopandas>=1", "polars-lts-cpu>=1"]
 parquet = ["pyarrow>=16"]
 cells = ["h3>=4.2,<5", "s2sphere>=0.2.5"]
 
@@ -59,3 +65,10 @@ geo_resolver = ["py.typed", "prompts/*.txt"]
 
 [tool.setuptools.packages.find]
 include = ["geo_resolver*"]
+
+[tool.pytest.ini_options]
+# Collect unit tests only. tests/visual_test.py matches the default
+# "*_test.py" glob but is a manual harness (it imports matplotlib and other
+# visual extras); it is run directly with `python tests/visual_test.py`.
+testpaths = ["tests"]
+python_files = ["test_*.py"]

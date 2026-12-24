@@ -117,6 +117,15 @@ pip install -e ".[api,dev]"
 pytest
 ```
 
+`pytest` collects `tests/test_*.py` only (see `[tool.pytest.ini_options]` in
+`pyproject.toml`); a clean non-visual install needs no matplotlib. The visual
+harness is a manual script, not part of the test run:
+
+```bash
+pip install geo-resolver[visual]   # contextily, matplotlib, geopandas
+python tests/visual_test.py        # writes PNGs to tests/visual_results/
+```
+
 ## License
 
 [MIT](LICENSE)
@@ -251,6 +260,18 @@ with GeoResolver(mode='direct') as r:
     geo = r.enrich(gpd.GeoDataFrame(data), 'region')
     binary = r.enrich(pl.DataFrame(data), 'region', metadata=True)
 ```
+
+Polars wheels: the standard `polars` package ships SIMD-optimized wheels;
+on older x86-64 hosts these can crash (illegal instruction) at import. For
+such hosts install the LTS build, which provides the same `polars` package
+and API:
+
+```bash
+pip install ".[tables-lts-cpu]"   # polars-lts-cpu + geopandas
+```
+
+Install `.[tables]` (standard polars) or `.[tables-lts-cpu]` — never both in
+one environment, since both provide the `polars` package.
 
 ### Collections and corridors
 
