@@ -51,12 +51,8 @@ def _cmd_build_db(args):
     import logging
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     logger = logging.getLogger(__name__)
-    from .data.build import BUILDERS
-    sources = args.source if args.source else ["divisions"]
-    for source in sources:
-        logger.info("\n=== Building %s ===", source)
-        BUILDERS[source]()
-    logger.info("\nDone!")
+    from .data.build import build, DATA_DIR
+    print(json.dumps(build(DATA_DIR,args.release,args.source or ['divisions'])))
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -109,6 +105,15 @@ def build_parser() -> argparse.ArgumentParser:
         help="Sources to build (default: divisions)",
     )
 
+    build_parser.add_argument('--release',default=DEFAULT_RELEASE)
+    for cmd in ('pack','install-pack'):
+        sub=subparsers.add_parser(cmd)
+        sub.add_argument('source')
+        sub.add_argument('target')
+        if cmd=='pack':
+            sub.add_argument('preset',choices=['us','lite'])
+        else:
+            sub.add_argument('checksum')
     return parser
 
 
@@ -119,7 +124,11 @@ def main():
     parser = build_parser()
     args = parser.parse_args()
 
-    if args.command == "resolve":
+    if args.command in ('pack','install-pack'):
+        from .data.snapshot import pack,install
+        info=pack(args.source,args.target,args.preset) if args.command=='pack' else install(args.source,args.target,args.checksum)
+        print(json.dumps(info))
+    elif args.command == "resolve":
         _cmd_resolve(args)
     elif args.command == "download-data":
         _cmd_download_data(args)

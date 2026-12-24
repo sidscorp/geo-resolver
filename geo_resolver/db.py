@@ -27,7 +27,10 @@ class PlaceDB:
 
     def __init__(self, data_dir: str):
         """Open database connections from *data_dir*."""
-        self.data_dir = data_dir
+        from .data.snapshot import active,metadata
+        data_dir = active(data_dir)
+        self.dataset = metadata(data_dir)
+        self.data_dir = str(data_dir)
         self._context_geom_cache = {}
 
         db_path = os.path.join(data_dir, "divisions.duckdb")

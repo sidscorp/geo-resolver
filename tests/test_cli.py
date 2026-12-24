@@ -31,7 +31,7 @@ def test_download_data_subcommand_parsing():
     args = parser.parse_args(["download-data"])
     assert args.command == "download-data"
     assert args.theme is None
-    assert args.release == "2026-02-18.0"
+    assert args.release == "2026-12-16.0"
 
 
 def test_download_data_with_flags():

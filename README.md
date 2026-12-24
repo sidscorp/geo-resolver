@@ -14,7 +14,7 @@ Natural language to GeoJSON boundary resolver. Describe a geographic region in p
 ## Installation
 
 ```bash
-pip install geo-resolver
+pip install .  # from this checkout; use .[openai], .[anthropic] or .[google] for LLMs
 ```
 
 ## Data Setup
@@ -25,11 +25,14 @@ geo-resolver uses [Overture Maps](https://overturemaps.org/) data stored in loca
 # Download division boundaries (required)
 geo-resolve download-data
 
-# Download additional themes (land, water, land_use, POIs)
+geo-resolve build-db --source divisions
+geo-resolve resolve "California" --mode direct
+
+# Optional full setup: download additional themes (land, water, land_use, POIs)
 geo-resolve download-data --theme land water land_use place
 
 # Build indexed DuckDB databases
-geo-resolve build-db --source features places
+geo-resolve build-db --source divisions features places
 ```
 
 By default, data is stored in `~/.geo-resolver/data/`. Set `GEO_RESOLVER_DATA_DIR` to use a different location.
@@ -42,13 +45,13 @@ By default, data is stored in `~/.geo-resolver/data/`. Set `GEO_RESOLVER_DATA_DI
 from geo_resolver import GeoResolver
 
 # LLM mode — complex queries with spatial reasoning
-with GeoResolver(model="openai/gpt-4o") as resolver:
+with GeoResolver(model="gpt-4o") as resolver:
     result = resolver.resolve("San Francisco Bay Area")
     result.save("bay_area.geojson")
     print(f"Area: {result.area_km2:.0f} km²")
 
 # Direct mode — fast entity lookup, no LLM needed
-with GeoResolver() as resolver:
+with GeoResolver(mode="direct") as resolver:
     result = resolver.resolve("Lake Tahoe", mode="direct")
     result.save("tahoe.geojson")
 ```
@@ -137,3 +140,22 @@ Custom base URLs select OpenAI-compatible transport unless a provider is explici
 fixtures and scripted calls (requires the DuckDB spatial extension installed).
 IoU and relative area error use coordinate space. Latencies are descriptive
 (four cases, nearest-rank p95); set PRICE_PER_MILLION for blended token cost.
+
+### Dataset snapshots
+
+Default release `2026-12-16.0` was listed in the [public bucket](https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/?list-type=2&delimiter=/&prefix=release/).
+Releases expire: pass the same `--release YYYY-MM-DD.N` to both commands and verify
+schema compatibility before upgrading. Build all desired sources together including divisions.
+`raw/<release>` isolates inputs. Unversioned databases remain readable until the
+first successful pointer switch. Restart readers after switching and remove old
+snapshot directories only after all readers exit. Use one writer per data root.
+
+`geo-resolve pack DATA PACK us` retains entire US-coded divisions (no border clipping);
+`lite` instead simplifies all divisions independently at 0.01° (possible gaps).
+Both omit features/POIs. Use `geo-resolve install-pack PACK DEST FINGERPRINT`
+with the trusted fingerprint printed at build; preinstall DuckDB spatial before
+going offline. Out-of-coverage names can miss or match in-coverage homonyms.
+Synthetic fixture: each pack 1,060,864 bytes, zero California rectangle area drift;
+not a production estimate. Data isn't covered by the code license: retain
+[Overture and upstream attribution](https://docs.overturemaps.org/attribution/)
+and comply with applicable licenses including ODbL share-alike before redistribution.

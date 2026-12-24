@@ -6,22 +6,21 @@ import duckdb
 
 logger = logging.getLogger(__name__)
 
-DATA_DIR = os.environ.get("GEO_RESOLVER_DATA_DIR", os.path.expanduser("~/.geo-resolver/data"))
+DATA_DIR = os.environ.get(
+    "GEO_RESOLVER_DATA_DIR", os.path.expanduser("~/.geo-resolver/data")
+)
 
 
-def build_divisions():
+def build_divisions(directory):
     """Build divisions.duckdb from division parquet files."""
-    db_path = os.path.join(DATA_DIR, "divisions.duckdb")
-    division_path = os.path.join(DATA_DIR, "division.parquet")
-    division_area_path = os.path.join(DATA_DIR, "division_area.parquet")
+    db_path = os.path.join(directory, "divisions.duckdb")
+    division_path = os.path.join(directory, "division.parquet")
+    division_area_path = os.path.join(directory, "division_area.parquet")
 
     for f in [division_path, division_area_path]:
         if not os.path.exists(f):
             logger.warning("Missing %s, skipping divisions build", f)
             return
-
-    if os.path.exists(db_path):
-        os.remove(db_path)
 
     con = duckdb.connect(db_path)
     con.execute("INSTALL spatial; LOAD spatial;")
@@ -36,6 +35,8 @@ def build_divisions():
             subtype,
             country,
             region,
+            parent_division_id,
+            wikidata,
             population,
             cartography.prominence as prominence
         FROM read_parquet('{division_path}')
@@ -70,19 +71,16 @@ def build_divisions():
     con.close()
 
 
-def build_features():
+def build_features(directory):
     """Build features.duckdb from land, water, land_use parquet files."""
-    db_path = os.path.join(DATA_DIR, "features.duckdb")
-
-    if os.path.exists(db_path):
-        os.remove(db_path)
+    db_path = os.path.join(directory, "features.duckdb")
 
     con = duckdb.connect(db_path)
     con.execute("INSTALL spatial; LOAD spatial;")
 
     tables_built = 0
 
-    land_path = os.path.join(DATA_DIR, "land.parquet")
+    land_path = os.path.join(directory, "land.parquet")
     if os.path.exists(land_path):
         logger.info("Importing land features...")
         con.execute(f"""
@@ -107,7 +105,7 @@ def build_features():
     else:
         logger.warning("Missing %s, skipping land features", land_path)
 
-    water_path = os.path.join(DATA_DIR, "water.parquet")
+    water_path = os.path.join(directory, "water.parquet")
     if os.path.exists(water_path):
         logger.info("Importing water features...")
         con.execute(f"""
@@ -131,7 +129,7 @@ def build_features():
     else:
         logger.warning("Missing %s, skipping water features", water_path)
 
-    land_use_path = os.path.join(DATA_DIR, "land_use.parquet")
+    land_use_path = os.path.join(directory, "land_use.parquet")
     if os.path.exists(land_use_path):
         logger.info("Importing land use features...")
         con.execute(f"""
@@ -167,17 +165,14 @@ def build_features():
     con.close()
 
 
-def build_places():
+def build_places(directory):
     """Build places.duckdb from place parquet file."""
-    db_path = os.path.join(DATA_DIR, "places.duckdb")
-    place_path = os.path.join(DATA_DIR, "place.parquet")
+    db_path = os.path.join(directory, "places.duckdb")
+    place_path = os.path.join(directory, "place.parquet")
 
     if not os.path.exists(place_path):
         logger.warning("Missing %s, skipping places build", place_path)
         return
-
-    if os.path.exists(db_path):
-        os.remove(db_path)
 
     con = duckdb.connect(db_path)
     con.execute("INSTALL spatial; LOAD spatial;")
@@ -217,3 +212,35 @@ BUILDERS = {
     "features": build_features,
     "places": build_places,
 }
+
+
+def build(root, release, sources):
+    from .snapshot import publish
+    from .download import THEMES, raw_dir
+
+    raw = raw_dir(root, release)
+    groups = {
+        "divisions": ["division", "division_area"],
+        "features": ["land", "water", "land_use"],
+        "places": ["place"],
+    }
+    themes = [t for source in sources for t in groups[source]]
+
+    def write(stage):
+        for theme in themes:
+            file = raw / (theme + ".parquet")
+            if not file.is_file():
+                raise FileNotFoundError(file)
+            (stage / file.name).symlink_to(file.resolve())
+        for source in sources:
+            BUILDERS[source](stage)
+        for path in stage.glob("*.parquet"):
+            path.unlink()
+        return dict(
+            release=release,
+            themes=themes,
+            filters={t: THEMES[t]["filter"] for t in themes},
+            attribution="Overture Maps Foundation; see https://docs.overturemaps.org/attribution/",
+        )
+
+    return publish(root, write)
