@@ -208,7 +208,7 @@ def source_node(item):
 
 def operation(op, inputs, **params):
     node = dict(op=op, inputs=inputs, params=params)
-    if op in ("directional_subset", "buffer"):
+    if op in ("directional_subset", "buffer", "simplify"):
         node["approximate"] = True
     if op == "directional_subset":
         params.setdefault("policy", "full")
@@ -231,6 +231,8 @@ def replay(node, lookup):
     inputs = [replay(child, lookup) for child in node["inputs"]]
     if op == "union":
         return ops.union(inputs)
+    if op == "simplify":
+        return inputs[0].simplify(**node["params"])
     fn = {
         "buffer": ops.buffer_km,
         "directional_subset": ops.directional_subset,

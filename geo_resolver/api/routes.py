@@ -7,10 +7,11 @@ import threading
 import time
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from shapely.geometry import mapping
+from dataclasses import replace
 from sse_starlette.sse import EventSourceResponse
 
 from ..errors import NoMatch, Ambiguous
+from ..models import operation
 from .schemas import ResolveRequest, ResolveResponse, Coordinates
 from .dependencies import get_resolver
 from .usage_tracker import log_request, get_stats
@@ -71,15 +72,19 @@ def failure(exc):
 
 
 def payload(result, tolerance):
-    geojson = result.geojson
     if tolerance:
-        geojson["geometry"] = mapping(
-            result.geometry.simplify(tolerance, preserve_topology=True)
-        )
+        simplified = result.geometry.simplify(tolerance, preserve_topology=True)
+        if not simplified.equals_exact(result.geometry, 0):
+            provenance = result.provenance
+            if provenance:
+                provenance = operation(
+                    "simplify", [provenance], tolerance=tolerance, preserve_topology=True
+                )
+            result = replace(result, geometry=simplified, provenance=provenance)
     return dict(
         query=result.query,
         model=result.model,
-        geojson=geojson,
+        geojson=result.geojson,
         bounds=list(result.bounds),
         area_km2=result.area_km2,
         geometry_type=result.geometry.geom_type,

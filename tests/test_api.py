@@ -71,6 +71,23 @@ def test_resolve_stream(client, mock_resolver):
     assert "event:" in text or "data:" in text
 
 
+def test_simplification_replays_delivered_boundary():
+    from shapely.geometry import Point, shape
+    from geo_resolver.api.routes import payload
+    from geo_resolver.models import ResolverResult, replay
+
+    original = Point(0, 0).buffer(1)
+    source = dict(op="source", source="division", id="d1")
+    result = ResolverResult("fixture", original, provenance=source)
+    data = payload(result, 0.1)
+    delivered = shape(data["geojson"]["geometry"])
+    props = data["geojson"]["properties"]
+    assert props["source_ids"] == ["d1"]
+    assert not delivered.equals(original)
+    assert replay(props["provenance"], lambda *_: original).equals_exact(delivered, 0)
+    assert payload(result, 0)["geojson"]["properties"]["provenance"] == source
+
+
 def test_aggregate_only(monkeypatch, tmp_path):
     import threading
     from geo_resolver.api import usage_tracker as tracker
