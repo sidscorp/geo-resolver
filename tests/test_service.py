@@ -36,6 +36,19 @@ def test_controls(monkeypatch):
     _recent.clear()
 
 
+def test_service_key_requires_https(monkeypatch):
+    monkeypatch.delenv("GEO_SERVICE_KEY", raising=False)
+    with RemoteGeoResolver("http://localhost") as client:
+        assert "authorization" not in client.client.headers
+    with pytest.raises(ValueError, match="HTTPS"):
+        RemoteGeoResolver("http://example.org", service_key="test")
+    monkeypatch.setenv("GEO_SERVICE_KEY", "test")
+    with pytest.raises(ValueError, match="HTTPS"):
+        RemoteGeoResolver("http://example.org")
+    with RemoteGeoResolver("https://example.org") as client:
+        assert client.client.headers["authorization"] == "Bearer test"
+
+
 def test_remote(tmp_db, monkeypatch):
     from sse_starlette.sse import AppStatus
 

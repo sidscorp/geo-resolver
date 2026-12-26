@@ -33,6 +33,8 @@ class RemoteGeoResolver(BatchMixin):
         import httpx
 
         key = service_key or os.getenv("GEO_SERVICE_KEY")
+        if key and httpx.URL(endpoint).scheme != "https":
+            raise ValueError("Service keys require an HTTPS endpoint")
         self.client = httpx.Client(
             base_url=endpoint.rstrip("/") + "/v1/api/",
             timeout=timeout,
