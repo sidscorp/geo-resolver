@@ -41,7 +41,7 @@ def _has_non_ascii(text: str) -> bool:
     return any(ch > "\x7f" for ch in text)
 
 
-def _country_code(context):
+def _two_letter_context(context):
     return len(context) == 2 and context.isascii() and context.isalpha()
 
 
@@ -97,6 +97,11 @@ class PlaceDB(Relations):
             )
         self.con = _open_database(db_path)
 
+        # Regional datasets may have children but no country polygon.
+        self.country_codes = {
+            row[0] for row in _fetch(self.con, "SELECT DISTINCT country FROM divisions")
+            if row[0]
+        }
         self.columns = {row[0] for row in _fetch(self.con, "DESCRIBE divisions")}
         self.extra = ", ".join(
             "d." + c if c in self.columns else "NULL"
@@ -156,7 +161,7 @@ class PlaceDB(Relations):
         return "(lower(name) = lower($exact_name) OR lower(name_en) = lower($exact_name))"
 
     def _resolve_context(self, context: str) -> tuple[str | None, str | None]:
-        if _country_code(context):
+        if context.upper() in self.country_codes:
             return context.upper(), None
         row = _fetch(
             self.con,
@@ -188,7 +193,7 @@ class PlaceDB(Relations):
         corresponding area geometry, and returns its WKB bytes.
         Results use the configured entity cache.
         """
-        if _country_code(context):
+        if context.upper() in self.country_codes:
             row = _fetch(
                 self.con,
                 """SELECT a.geom_wkb FROM divisions d
@@ -257,7 +262,10 @@ class PlaceDB(Relations):
             if ctx_region:
                 conditions.append("region = $ctx_region")
                 params["ctx_region"] = ctx_region
-            if not ctx_country and not ctx_region:
+            if not ctx_country and not ctx_region and _two_letter_context(context):
+                conditions.append("(upper(region) = $ctx OR ends_with(upper(region), '-' || $ctx))")
+                params["ctx"] = context.upper()
+            elif not ctx_country and not ctx_region:
                 conditions.append("(country ILIKE $ctx OR region ILIKE $ctx)")
                 params["ctx"] = f"%{context}%"
 
@@ -455,7 +463,7 @@ class PlaceDB(Relations):
             return []
 
         context_geom = self._resolve_context_geom(context) if context else None
-        if context and _country_code(context) and context_geom is None:
+        if context and _two_letter_context(context) and context_geom is None:
             return []
 
         # Same legacy probe staging as divisions (see search_places).
@@ -618,8 +626,11 @@ class PlaceDB(Relations):
             conditions.append("category = $category")
             params["category"] = category
 
-        if context and _country_code(context):
+        if context and context.upper() in self.country_codes:
             conditions.append("country = $ctx")
+            params["ctx"] = context.upper()
+        elif context and _two_letter_context(context):
+            conditions.append("(country = $ctx OR upper(region) = $ctx OR upper(locality) = $ctx)")
             params["ctx"] = context.upper()
         elif context:
             conditions.append(

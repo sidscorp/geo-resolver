@@ -58,6 +58,23 @@ def test_country_code_filters_features(tmp_db):
                     r.resolve(query, context=country)
 
 
+def test_two_letter_locality_context(tmp_db):
+    with duckdb.connect(str(tmp_db / "divisions.duckdb")) as con:
+        con.execute("INSERT INTO divisions VALUES ('ho', 'Ho', NULL, 'locality', 'GH', NULL, NULL, NULL)")
+        con.execute("INSERT INTO division_areas SELECT 'ho', geom_wkb FROM division_areas WHERE division_id='d5'")
+    with duckdb.connect(str(tmp_db / "places.duckdb")) as con:
+        con.execute("UPDATE places SET country='GH', locality='Ho'")
+        con.execute("""
+            INSERT INTO places SELECT 'p2', name, name_en, category, 1.0,
+                                      'US', 'TX', 'Houston', geom_wkb FROM places
+        """)
+    with GeoResolver(tmp_db, mode="direct") as r:
+        assert r.resolve("Golden Gate Park", context="Ho").source_ids == ["lu1"]
+        assert r.resolve("Exploratorium", context="ho").source_ids == ["p1"]
+        with pytest.raises(NoMatch):
+            r.resolve("Lake Merritt", context="Ho")
+
+
 def test_water_only_dataset(tmp_db):
     with duckdb.connect(str(tmp_db / "features.duckdb")) as con:
         con.execute("DROP TABLE land_features; DROP TABLE land_use_features")
