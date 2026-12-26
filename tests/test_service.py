@@ -117,7 +117,13 @@ def test_mcp(tmp_db):
                 return result.structuredContent
 
             assert (await call("resolve", query="California"))["type"] == "Feature"
-            assert (await call("resolve", query="Georgia"))["code"] == "ambiguous"
+            ambiguous = await call("resolve", query="Georgia")
+            assert ambiguous["code"] == "ambiguous"
+            state = next(c for c in ambiguous["candidates"] if c["id"] == "d2")
+            chosen = await call(
+                "resolve", query="Georgia", selection=[state["source"], state["id"]]
+            )
+            assert chosen["properties"]["source_ids"] == ["d2"]
             data = await call("resolve", query="Georgia", strict=False)
             assert (await call("geometry", handle=data["handle"]))["chunk"]
 

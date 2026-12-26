@@ -15,13 +15,19 @@ def server(resolver, limit=32000):
 
     @app.tool()
     def resolve(
-        query: str, mode: str = "direct", strict: bool = True
+        query: str,
+        mode: str = "direct",
+        strict: bool = True,
+        selection: tuple[str, str] | None = None,
     ) -> dict[str, Any]:
-        """Resolve a query; large GeoJSON is returned by reference."""
+        """Resolve, retrying ambiguity with selection=[source, id]. Large results use handles."""
+        options = {"strict": strict} if mode == "direct" else {}
+        if selection is not None:
+            if mode == "llm":
+                return {"code": "invalid_request"}
+            options["selection"] = selection
         try:
-            result = resolver.resolve(
-                query, mode=mode, **({"strict": strict} if mode == "direct" else {})
-            )
+            result = resolver.resolve(query, mode=mode, **options)
         except Ambiguous as exc:
             return dict(code=exc.code, candidates=exc.candidates)
         except NoMatch:

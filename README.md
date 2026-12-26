@@ -53,7 +53,9 @@ Ask the agent to call `resolve` with `{"query":"San Francisco","mode":"direct","
 and report the source IDs. For a large result, read `geometry` with the returned
 handle starting at offset 0, then follow `next_offset` until it reaches `length`
 and join the chunks before parsing the GeoJSON. Leave strict mode enabled to
-inspect ambiguous matches first. For a private service, pass its origin and
+inspect ambiguous matches first. To choose a candidate, repeat the query with
+`"selection": ["division", "<candidate id>"]` using its source and ID.
+For a private service, pass its HTTPS origin and
 set `GEO_SERVICE_KEY` in the client process environment.
 
 ## Local installation
