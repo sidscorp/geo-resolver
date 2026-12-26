@@ -248,12 +248,22 @@ class DirectResolver:
             if verbose:
                 print(f"  {step.get('message', '...')}")
 
-        # Check for directional modifier
+        # Literal names and qualified divisions can themselves contain operators.
+        name, comma, region = query.strip().rpartition(",")
+        qualified = bool(comma and name.strip() and region.strip() and context is None)
         dir_match = _DIRECTIONAL_RE.match(query.strip())
-        if exact_only or dir_match:
+        if exact_only or dir_match or qualified:
             exact = search(query.strip(), _emit, steps, exact=True)
             if exact:
                 return exact
+            if qualified:
+                result = search(
+                    name.strip(), _emit, steps, context=region.strip(),
+                    divisions_only=True, exact=True,
+                )
+                if result is not None:
+                    result.query = query
+                    return result
             if exact_only:
                 raise NoMatch("No exact match")
         if dir_match:
@@ -311,19 +321,9 @@ class DirectResolver:
                 ),
             )
 
-        # Preserve literal names containing commas before trying "city, region".
-        name, comma, region = query.strip().rpartition(",")
-        if comma and name.strip() and region.strip() and context is None:
-            result = search(query.strip(), _emit, steps, exact=True)
-            if result is None:
-                result = search(
-                    name.strip(), _emit, steps, context=region.strip(),
-                    divisions_only=True, exact=True,
-                )
-                if result is not None:
-                    result.query = query
-        else:
-            result = search(query.strip(), _emit, steps)
+        if qualified:
+            raise NoMatch("No matching qualified division")
+        result = search(query.strip(), _emit, steps)
         if result is None:
             raise NoMatch(f"Could not resolve '{query}' — no matching geometries found")
         return result
