@@ -210,33 +210,36 @@ class PlaceDB(Relations):
         if context.upper() in _COUNTRY_CODES:
             predicate = "d.subtype = 'country' AND d.country = upper($ctx)"
 
-        geometry = "a.geom_wkb"
-        territory_join = ""
-        if water and self.has_territories:
-            territory_join = "LEFT JOIN country_territories t ON t.division_id = d.id"
-            geometry = "coalesce(t.geom_wkb, a.geom_wkb)"
-        row = _fetch(
+        # Rank IDs first. Joining WKB here can make DuckDB hash the entire
+        # global boundary table before filtering by name.
+        candidates = _fetch(
             self.con,
             f"""
-            SELECT {geometry}
+            SELECT d.id, d.subtype
             FROM divisions d
-            LEFT JOIN division_areas a ON a.division_id = d.id
-            {territory_join}
-            WHERE {predicate} AND {geometry} IS NOT NULL
+            WHERE {predicate}
             ORDER BY CASE d.subtype
                 WHEN 'locality' THEN 0 WHEN 'localadmin' THEN 1
                 WHEN 'county' THEN 2 WHEN 'region' THEN 3
                 WHEN 'country' THEN 4 ELSE 5 END,
                 d.prominence DESC NULLS LAST, d.id
-            LIMIT 1
         """,
             {"ctx": context},
-            one=True,
         )
-
-        result = bytes(row[0]) if row and row[0] else None
-
-        return result
+        for division_id, subtype in candidates:
+            tables = ["division_areas"]
+            if water and self.has_territories and subtype == "country":
+                tables.insert(0, "country_territories")
+            for table in tables:
+                row = _fetch(
+                    self.con,
+                    f"SELECT geom_wkb FROM {table} WHERE division_id = ? AND geom_wkb IS NOT NULL LIMIT 1",
+                    [division_id],
+                    one=True,
+                )
+                if row:
+                    return bytes(row[0])
+        return None
 
     def _search_divisions(
         self,
