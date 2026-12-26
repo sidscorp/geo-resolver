@@ -13,7 +13,7 @@ def get_resolver() -> GeoResolver:
     if _resolver is None:
         with _lock:
             if _resolver is None:
-                _resolver = GeoResolver()
+                _resolver = GeoResolver(mode="auto")
     return _resolver
 
 

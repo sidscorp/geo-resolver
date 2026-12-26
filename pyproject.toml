@@ -20,6 +20,7 @@ classifiers = [
 ]
 dependencies = [
     "duckdb>=1.1.0,<2.0",
+    "numpy>=1.23,<3",
     "shapely>=2.0,<3.0",
     "pyproj>=3.6,<4.0",
     "python-dotenv>=1.0,<2.0",
@@ -32,9 +33,20 @@ google = ["google-genai>=1.0,<2.0"]
 bedrock = ["boto3>=1.34,<2.0"]
 litellm = ["litellm>=1.0,<2.0"]
 all-providers = ["geo-resolver[openai,anthropic,google,bedrock,litellm]"]
-api = ["fastapi>=0.110,<1.0", "uvicorn[standard]>=0.27,<1.0", "sse-starlette>=2.0,<3.0"]
+api = ["pydantic>=2,<3", "fastapi>=0.110,<1.0", "uvicorn[standard]>=0.27,<1.0", "sse-starlette>=2.0,<3.0"]
 dev = ["pytest", "httpx", "ipython", "openai>=1.0,<2.0"]
 visual = ["contextily", "matplotlib", "geopandas"]
+mcp = ["mcp>=1.12,<2"]
+remote = ["httpx>=0.27,<1"]
+tables = ["geopandas>=1", "polars>=1"]
+# Same API as [tables] but with polars-lts-cpu, whose wheels are built
+# without the newer SIMD instructions that make the standard polars wheel
+# abort on import on older x86-64 hosts. Install [tables] OR
+# [tables-lts-cpu] — never both in one environment, because both provide
+# the "polars" package.
+tables-lts-cpu = ["geopandas>=1", "polars-lts-cpu>=1"]
+parquet = ["pyarrow>=16"]
+cells = ["h3>=4.2,<5", "s2sphere>=0.2.5"]
 
 [project.urls]
 Homepage = "https://github.com/sidscorp/geo-resolver"
@@ -53,3 +65,10 @@ geo_resolver = ["py.typed", "prompts/*.txt"]
 
 [tool.setuptools.packages.find]
 include = ["geo_resolver*"]
+
+[tool.pytest.ini_options]
+# Collect unit tests only. tests/visual_test.py matches the default
+# "*_test.py" glob but is a manual harness (it imports matplotlib and other
+# visual extras); it is run directly with `python tests/visual_test.py`.
+testpaths = ["tests"]
+python_files = ["test_*.py"]

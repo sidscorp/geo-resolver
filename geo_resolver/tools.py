@@ -1,4 +1,9 @@
+from .models import operation, source_node
 import json
+from concurrent.futures import ThreadPoolExecutor
+from itertools import groupby
+
+_pool = ThreadPoolExecutor(4)
 import logging
 from shapely import Geometry
 from .db import PlaceDB
@@ -50,7 +55,10 @@ TOOL_DEFINITIONS = [
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "name": {"type": "string", "description": "Place name to search for"},
+                    "name": {
+                        "type": "string",
+                        "description": "Place name to search for",
+                    },
                     "place_type": {
                         "type": "string",
                         "description": "Filter by type: country, region, county, localadmin, locality, borough, neighborhood",
@@ -77,11 +85,25 @@ TOOL_DEFINITIONS = [
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "name": {"type": "string", "description": "Feature name to search for"},
+                    "name": {
+                        "type": "string",
+                        "description": "Feature name to search for",
+                    },
                     "feature_class": {
                         "type": "string",
-                        "enum": ["island", "islet", "mountain_range", "peak", "glacier",
-                                 "peninsula", "cape", "cliff", "ridge", "valley", "volcano"],
+                        "enum": [
+                            "island",
+                            "islet",
+                            "mountain_range",
+                            "peak",
+                            "glacier",
+                            "peninsula",
+                            "cape",
+                            "cliff",
+                            "ridge",
+                            "valley",
+                            "volcano",
+                        ],
                         "description": "Filter by feature type",
                     },
                     "context": {
@@ -107,11 +129,23 @@ TOOL_DEFINITIONS = [
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "name": {"type": "string", "description": "Water feature name to search for"},
+                    "name": {
+                        "type": "string",
+                        "description": "Water feature name to search for",
+                    },
                     "feature_class": {
                         "type": "string",
-                        "enum": ["lake", "river", "reservoir", "bay", "strait",
-                                 "ocean", "sea", "spring", "waterfall"],
+                        "enum": [
+                            "lake",
+                            "river",
+                            "reservoir",
+                            "bay",
+                            "strait",
+                            "ocean",
+                            "sea",
+                            "spring",
+                            "waterfall",
+                        ],
                         "description": "Filter by water feature type",
                     },
                     "context": {
@@ -136,11 +170,21 @@ TOOL_DEFINITIONS = [
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "name": {"type": "string", "description": "Land use area name to search for"},
+                    "name": {
+                        "type": "string",
+                        "description": "Land use area name to search for",
+                    },
                     "subtype": {
                         "type": "string",
-                        "enum": ["park", "protected", "recreation", "cemetery",
-                                 "military", "campground", "entertainment"],
+                        "enum": [
+                            "park",
+                            "protected",
+                            "recreation",
+                            "cemetery",
+                            "military",
+                            "campground",
+                            "entertainment",
+                        ],
                         "description": "Filter by land use type",
                     },
                     "context": {
@@ -238,7 +282,10 @@ TOOL_DEFINITIONS = [
                 "type": "object",
                 "properties": {
                     "geometry_id": {"type": "string"},
-                    "distance_km": {"type": "number", "description": "Buffer distance in kilometers"},
+                    "distance_km": {
+                        "type": "number",
+                        "description": "Buffer distance in kilometers",
+                    },
                 },
                 "required": ["geometry_id", "distance_km"],
             },
@@ -253,9 +300,19 @@ TOOL_DEFINITIONS = [
                 "type": "object",
                 "properties": {
                     "geometry_id": {"type": "string"},
+                    "policy": {"type": "string", "enum": ["full", "primary"]},
                     "direction": {
                         "type": "string",
-                        "enum": ["north", "south", "east", "west", "northeast", "northwest", "southeast", "southwest"],
+                        "enum": [
+                            "north",
+                            "south",
+                            "east",
+                            "west",
+                            "northeast",
+                            "northwest",
+                            "southeast",
+                            "southwest",
+                        ],
                     },
                 },
                 "required": ["geometry_id", "direction"],
@@ -270,7 +327,10 @@ TOOL_DEFINITIONS = [
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "geometry_id": {"type": "string", "description": "The geometry ID (e.g. 'g1', 'g2') to return as the final result"},
+                    "geometry_id": {
+                        "type": "string",
+                        "description": "The geometry ID (e.g. 'g1', 'g2') to return as the final result",
+                    },
                 },
                 "required": ["geometry_id"],
             },
@@ -286,6 +346,7 @@ class ToolExecutor:
         self.db = db
         self.geometries: dict[str, Geometry] = {}
         self.final_id: str | None = None
+        self.nodes = {}
         self._counter = 0
 
     def _store(self, geom: Geometry) -> str:
@@ -300,12 +361,87 @@ class ToolExecutor:
             if len(gid) > 10:
                 hint = " (You passed a place UUID, not a geometry_id. Use the 'geometry_id' field from search results, e.g. 'g1', 'g2'.)"
             available = list(self.geometries.keys())
-            raise ValueError(f"Unknown geometry ID: {gid}.{hint} Available: {available}")
+            raise ValueError(
+                f"Unknown geometry ID: {gid}.{hint} Available: {available}"
+            )
         return self.geometries[gid]
+
+    def turn(self, calls, workers):
+        def search(tc):
+            local = ToolExecutor(self.db)
+            return local, json.loads(local.execute(tc.name, tc.arguments))
+
+        for independent, group in groupby(
+            calls, lambda tc: tc.name.startswith("search_")
+        ):
+            batch = list(group)
+            if not independent or workers == 1 or len(batch) == 1:
+                for tc in batch:
+                    yield tc, self.execute(tc.name, tc.arguments)
+                continue
+            for start in range(0, len(batch), workers):
+                chunk = batch[start : start + workers]
+                for tc, (local, data) in zip(chunk, _pool.map(search, chunk)):
+                    for item in (
+                        data.get("results", []) if isinstance(data, dict) else data
+                    ):
+                        old = item.get("geometry_id")
+                        if old:
+                            new = self._store(local.geometries[old])
+                            self.nodes[new] = local.nodes[old]
+                            item["geometry_id"] = new
+                    yield tc, json.dumps(data)
 
     def execute(self, name: str, args: dict) -> str:
         """Dispatch a tool call by *name* with *args*, returning a JSON string."""
+        result = self._dispatch(name, args)
+        if name in {
+            "union",
+            "intersection",
+            "difference",
+            "buffer",
+            "directional_subset",
+        }:
+            gid = json.loads(result).get("geometry_id")
+            if gid:
+                ids = args.get("geometry_ids") or [
+                    args[k]
+                    for k in ("geometry_id", "geometry_id_a", "geometry_id_b")
+                    if k in args
+                ]
+                self.nodes[gid] = operation(
+                    name,
+                    [self.nodes.get(i, {}) for i in ids],
+                    **{
+                        k: v for k, v in args.items() if not k.startswith("geometry_id")
+                    },
+                )
+        return result
+
+    def _dispatch(self, name, args):
         try:
+            if name == "corridor":
+                from .routes import corridor
+
+                result = corridor(self.db, **args)
+                out = self._spatial_result_json(result.geometry)
+                self.nodes[json.loads(out)["geometry_id"]] = result.provenance
+                return out
+            if name in SETS:
+                from shapely.geometry import shape
+
+                data = getattr(self.db, name)(**args).geojson
+                for f in data["features"]:
+                    geometry = f.pop("geometry")
+                    if geometry:
+                        gid = self._store(shape(geometry))
+                        self.nodes[gid] = f["properties"]["provenance"]
+                        f["geometry_id"] = gid
+                    f["properties"].pop("dataset", None)
+                return json.dumps(data)
+            if name == "reverse_geocode":
+                item = self.db.reverse_geocode(**args)
+                return json.dumps(item.to_dict() if item else {"error": "no_match"})
             if name == "search_places":
                 return self._search_places(**args)
             elif name == "search_land_features":
@@ -331,8 +467,16 @@ class ToolExecutor:
             else:
                 return json.dumps({"error": f"Unknown tool: {name}"})
         except Exception as e:
-            logger.warning("Tool %s failed with args %s: %s", name, args, e, exc_info=True)
-            return json.dumps({"error": str(e)})
+            logger.warning("Tool failed: %s", type(e).__name__)
+            if hasattr(e, "code"):
+                return json.dumps({"error": e.code})
+            return json.dumps(
+                {
+                    "error": str(e)
+                    if isinstance(e, (ValueError, TypeError))
+                    else "Tool unavailable"
+                }
+            )
 
     def _format_search_results(self, items: list, add_buffer_hint: bool = False) -> str:
         results = []
@@ -340,36 +484,65 @@ class ToolExecutor:
             entry = item.to_dict()
             if item.geometry is not None:
                 gid = self._store(item.geometry)
+                self.nodes[gid] = source_node(item)
                 entry["geometry_id"] = gid
             if add_buffer_hint:
-                entry["suggested_buffer_km"] = POI_BUFFER_KM.get(item.feature_class, 0.3)
+                entry["suggested_buffer_km"] = POI_BUFFER_KM.get(
+                    item.feature_class, 0.3
+                )
             results.append(entry)
         return json.dumps(results, indent=2)
 
-    def _search_places(self, name: str = "", place_type: str | None = None, context: str | None = None) -> str:
+    def _search_places(
+        self, name: str = "", place_type: str | None = None, context: str | None = None
+    ) -> str:
         if not name:
             return json.dumps({"error": "name is required for search_places"})
-        return self._format_search_results(self.db.search_places(name, place_type, context))
+        return self._format_search_results(
+            self.db.search_places(name, place_type, context)
+        )
 
-    def _search_land_features(self, name: str = "", feature_class: str | None = None, context: str | None = None) -> str:
+    def _search_land_features(
+        self,
+        name: str = "",
+        feature_class: str | None = None,
+        context: str | None = None,
+    ) -> str:
         if not name:
             return json.dumps({"error": "name is required for search_land_features"})
-        return self._format_search_results(self.db.search_land_features(name, feature_class, context=context))
+        return self._format_search_results(
+            self.db.search_land_features(name, feature_class, context=context)
+        )
 
-    def _search_water_features(self, name: str = "", feature_class: str | None = None, context: str | None = None) -> str:
+    def _search_water_features(
+        self,
+        name: str = "",
+        feature_class: str | None = None,
+        context: str | None = None,
+    ) -> str:
         if not name:
             return json.dumps({"error": "name is required for search_water_features"})
-        return self._format_search_results(self.db.search_water_features(name, feature_class, context=context))
+        return self._format_search_results(
+            self.db.search_water_features(name, feature_class, context=context)
+        )
 
-    def _search_land_use(self, name: str = "", subtype: str | None = None, context: str | None = None) -> str:
+    def _search_land_use(
+        self, name: str = "", subtype: str | None = None, context: str | None = None
+    ) -> str:
         if not name:
             return json.dumps({"error": "name is required for search_land_use"})
-        return self._format_search_results(self.db.search_land_use(name, subtype, context=context))
+        return self._format_search_results(
+            self.db.search_land_use(name, subtype, context=context)
+        )
 
-    def _search_pois(self, name: str = "", category: str | None = None, context: str | None = None) -> str:
+    def _search_pois(
+        self, name: str = "", category: str | None = None, context: str | None = None
+    ) -> str:
         if not name:
             return json.dumps({"error": "name is required for search_pois"})
-        return self._format_search_results(self.db.search_pois(name, category, context=context), add_buffer_hint=True)
+        return self._format_search_results(
+            self.db.search_pois(name, category, context=context), add_buffer_hint=True
+        )
 
     def _spatial_result_json(self, result: Geometry) -> str:
         gid = self._store(result)
@@ -383,26 +556,106 @@ class ToolExecutor:
         return self._spatial_result_json(spatial_ops.union(geoms))
 
     def _intersection(self, geometry_id_a: str, geometry_id_b: str) -> str:
-        result = spatial_ops.intersection(self._get(geometry_id_a), self._get(geometry_id_b))
+        result = spatial_ops.intersection(
+            self._get(geometry_id_a), self._get(geometry_id_b)
+        )
         return self._spatial_result_json(result)
 
     def _difference(self, geometry_id_a: str, geometry_id_b: str) -> str:
-        result = spatial_ops.difference(self._get(geometry_id_a), self._get(geometry_id_b))
+        result = spatial_ops.difference(
+            self._get(geometry_id_a), self._get(geometry_id_b)
+        )
         return self._spatial_result_json(result)
 
     def _buffer(self, geometry_id: str, distance_km: float) -> str:
-        return self._spatial_result_json(spatial_ops.buffer_km(self._get(geometry_id), distance_km))
+        return self._spatial_result_json(
+            spatial_ops.buffer_km(self._get(geometry_id), distance_km)
+        )
 
-    def _directional_subset(self, geometry_id: str, direction: str) -> str:
-        return self._spatial_result_json(spatial_ops.directional_subset(self._get(geometry_id), direction))
+    def _directional_subset(
+        self, geometry_id: str, direction: str, policy="full"
+    ) -> str:
+        return self._spatial_result_json(
+            spatial_ops.directional_subset(self._get(geometry_id), direction, policy)
+        )
 
     def _finalize(self, geometry_id: str) -> str:
-        self.final_id = geometry_id
         geom = self._get(geometry_id)
+        if geom.is_empty or not geom.is_valid:
+            return json.dumps({"error": "Empty or invalid geometry"})
+        self.final_id = geometry_id
         self.geometries = {geometry_id: geom}
-        return json.dumps({
-            "status": "finalized",
-            "geometry_id": geometry_id,
-            "type": geom.geom_type,
-            "bounds": list(geom.bounds),
-        })
+        return json.dumps(
+            {
+                "status": "finalized",
+                "geometry_id": geometry_id,
+                "type": geom.geom_type,
+                "bounds": list(geom.bounds),
+            }
+        )
+
+
+def define(name, description, properties, required):
+    TOOL_DEFINITIONS.append(
+        {
+            "type": "function",
+            "function": dict(
+                name=name,
+                description=description,
+                parameters=dict(
+                    type="object", properties=properties, required=required
+                ),
+            ),
+        }
+    )
+
+
+define(
+    "reverse_geocode",
+    "Return the most specific covering division metadata.",
+    {"lat": {"type": "number"}, "lon": {"type": "number"}},
+    ["lat", "lon"],
+)
+
+SETS = {
+    "list_children": ("parent_id", "subtype offset"),
+    "within": ("source_id category", "source relation"),
+    "bordering": ("source_id subtype", "country"),
+    "nearest": ("lat lon radius_km", "category name"),
+}
+for method, (required, optional) in SETS.items():
+    define(
+        method,
+        "Return labeled matches and available geometry IDs.",
+        {
+            k: {
+                "type": "integer"
+                if k in ("limit", "offset")
+                else "number"
+                if k in ("lat", "lon", "radius_km")
+                else "string"
+            }
+            for k in (required + " " + optional + " limit").split()
+        },
+        required.split(),
+    )
+_point = {"type": "array", "items": {"type": "number"}}
+define(
+    "corridor",
+    "Buffer supplied GeoJSON LineString, named road alias between exact segment endpoints, or explicitly straight start/end.",
+    dict(
+        route={
+            "type": "object",
+            "properties": {
+                "type": {"type": "string"},
+                "coordinates": {"type": "array", "items": _point},
+            },
+        },
+        alias={"type": "string"},
+        straight={"type": "boolean"},
+        start=_point,
+        end=_point,
+        distance_km={"type": "number"},
+    ),
+    ["distance_km"],
+)

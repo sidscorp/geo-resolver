@@ -6,6 +6,7 @@ against Overture Maps data using an LLM-driven agentic approach.
 
 from importlib.metadata import version, PackageNotFoundError
 from .resolver import GeoResolver, LLMResolver
+from .remote import RemoteGeoResolver
 from .models import ResolverResult, TokenUsage
 from .providers.base import ProviderAdapter, AdapterResponse, ToolCall
 
@@ -15,7 +16,7 @@ except PackageNotFoundError:
     __version__ = "0.0.0-dev"
 
 __all__ = [
-    "GeoResolver", "LLMResolver",
+    "GeoResolver", "RemoteGeoResolver", "LLMResolver",
     "ResolverResult", "TokenUsage",
     "ProviderAdapter", "AdapterResponse", "ToolCall",
     "__version__",

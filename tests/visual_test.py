@@ -10,11 +10,29 @@ import logging
 import os
 import sys
 
-import matplotlib
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt
-import contextily as cx
-import geopandas as gpd
+try:
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    import contextily as cx
+    import geopandas as gpd
+except ImportError as exc:
+    # The visual extra is optional. When pytest picks this file up (it only
+    # happens for explicitly named files, never plain `pytest` runs — see
+    # [tool.pytest.ini_options] python_files), skip the module instead of
+    # failing collection; when run as a script, exit with a clear hint.
+    if __name__ == "__main__":
+        sys.exit(
+            "visual_test.py requires the visual extra; install it with:\n"
+            "  pip install geo-resolver[visual]"
+        )
+    import pytest
+
+    pytest.skip(
+        f"visual dependencies not installed ({exc}); "
+        "install geo-resolver[visual] to run the visual harness",
+        allow_module_level=True,
+    )
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 

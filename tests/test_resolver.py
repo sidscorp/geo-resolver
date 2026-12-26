@@ -21,10 +21,14 @@ def _make_adapter_mock(*responses):
 def _search_then_finalize():
     """Standard 2-turn flow: search_places -> finalize."""
     resp1 = make_adapter_response(
-        tool_calls=[{"id": "tc1", "name": "search_places", "arguments": {"name": "TestPlace"}}],
+        tool_calls=[
+            {"id": "tc1", "name": "search_places", "arguments": {"name": "TestPlace"}}
+        ],
     )
     resp2 = make_adapter_response(
-        tool_calls=[{"id": "tc2", "name": "finalize", "arguments": {"geometry_id": "g1"}}],
+        tool_calls=[
+            {"id": "tc2", "name": "finalize", "arguments": {"geometry_id": "g1"}}
+        ],
     )
     return resp1, resp2
 
@@ -68,12 +72,22 @@ def test_resolve_long_query_raises(mock_db_cls):
 def test_resolve_no_geometry_raises(mock_db_cls, mock_db):
     mock_db_cls.return_value = mock_db
     from geo_resolver.models import Place
+
     mock_db.search_places.return_value = [
-        Place(id="x", name="NoGeom", subtype="locality", country=None, region=None, geometry=None)
+        Place(
+            id="x",
+            name="NoGeom",
+            subtype="locality",
+            country=None,
+            region=None,
+            geometry=None,
+        )
     ]
 
     resp1 = make_adapter_response(
-        tool_calls=[{"id": "tc1", "name": "search_places", "arguments": {"name": "NoGeom"}}],
+        tool_calls=[
+            {"id": "tc1", "name": "search_places", "arguments": {"name": "NoGeom"}}
+        ],
     )
     resp2 = make_adapter_response(content="I can't find geometry")
     resp3 = make_adapter_response(content="Still nothing")
@@ -86,21 +100,21 @@ def test_resolve_no_geometry_raises(mock_db_cls, mock_db):
 
 
 @patch("geo_resolver.resolver.PlaceDB")
-def test_resolve_fallback_to_largest(mock_db_cls, mock_db):
+def test_unfinalized_is_not_success(mock_db_cls, mock_db):
     mock_db_cls.return_value = mock_db
 
     resp1 = make_adapter_response(
-        tool_calls=[{"id": "tc1", "name": "search_places", "arguments": {"name": "TestPlace"}}],
+        tool_calls=[
+            {"id": "tc1", "name": "search_places", "arguments": {"name": "TestPlace"}}
+        ],
     )
     resp2 = make_adapter_response(content="Thinking...")
     resp3 = make_adapter_response(content="Still thinking...")
 
     adapter = _make_adapter_mock(resp1, resp2, resp3)
     resolver = GeoResolver(data_dir="/fake", model="test-model", adapter=adapter)
-    result = resolver.resolve("TestPlace")
-
-    assert isinstance(result, ResolverResult)
-    assert not result.geometry.is_empty
+    with pytest.raises(RuntimeError, match="finalized"):
+        resolver.resolve("TestPlace")
 
 
 @patch("geo_resolver.resolver.PlaceDB")
@@ -122,14 +136,15 @@ def test_resolve_max_iterations(mock_db_cls, mock_db):
     mock_db_cls.return_value = mock_db
 
     resp = make_adapter_response(
-        tool_calls=[{"id": "tc1", "name": "search_places", "arguments": {"name": "TestPlace"}}],
+        tool_calls=[
+            {"id": "tc1", "name": "search_places", "arguments": {"name": "TestPlace"}}
+        ],
     )
 
     adapter = _make_adapter_mock(resp, resp, resp)
     resolver = GeoResolver(data_dir="/fake", model="test-model", adapter=adapter)
-    result = resolver.resolve("TestPlace", max_iterations=2)
-
-    assert isinstance(result, ResolverResult)
+    with pytest.raises(RuntimeError, match="finalized"):
+        resolver.resolve("TestPlace", max_iterations=2)
     assert adapter.chat_completion.call_count == 2
 
 
@@ -138,11 +153,15 @@ def test_resolve_tracks_usage(mock_db_cls, mock_db):
     mock_db_cls.return_value = mock_db
 
     resp1 = make_adapter_response(
-        tool_calls=[{"id": "tc1", "name": "search_places", "arguments": {"name": "TestPlace"}}],
+        tool_calls=[
+            {"id": "tc1", "name": "search_places", "arguments": {"name": "TestPlace"}}
+        ],
         usage=TokenUsage(prompt_tokens=100, completion_tokens=50, total_tokens=150),
     )
     resp2 = make_adapter_response(
-        tool_calls=[{"id": "tc2", "name": "finalize", "arguments": {"geometry_id": "g1"}}],
+        tool_calls=[
+            {"id": "tc2", "name": "finalize", "arguments": {"geometry_id": "g1"}}
+        ],
         usage=TokenUsage(prompt_tokens=200, completion_tokens=30, total_tokens=230),
     )
 
@@ -169,6 +188,7 @@ def test_resolve_async(mock_db_cls, mock_db):
 
 
 # --- Backwards compatibility: client= still works ---
+
 
 @patch("geo_resolver.resolver.PlaceDB")
 @patch("openai.OpenAI")
@@ -214,6 +234,7 @@ def test_backwards_compat_client(mock_openai_cls, mock_db_cls, mock_db):
 
 # --- Mode routing tests ---
 
+
 @patch("geo_resolver.direct_resolver.DirectResolver")
 @patch("geo_resolver.resolver.PlaceDB")
 def test_resolve_mode_direct(mock_db_cls, mock_direct_cls, mock_db):
@@ -242,10 +263,16 @@ def test_resolve_mode_unknown_raises(mock_db_cls):
         resolver.resolve("TestPlace", mode="bogus")
 
 
-@patch.dict(os.environ, {k: v for k, v in os.environ.items() if k != "GEO_RESOLVER_MODEL"}, clear=True)
+@patch.dict(
+    os.environ,
+    {k: v for k, v in os.environ.items() if k != "GEO_RESOLVER_MODEL"},
+    clear=True,
+)
 @patch("geo_resolver.direct_resolver.DirectResolver")
 @patch("geo_resolver.resolver.PlaceDB")
-def test_resolve_without_model_direct_still_works(mock_db_cls, mock_direct_cls, mock_db):
+def test_resolve_without_model_direct_still_works(
+    mock_db_cls, mock_direct_cls, mock_db
+):
     mock_db_cls.return_value = mock_db
 
     fake_result = ResolverResult(
@@ -261,3 +288,32 @@ def test_resolve_without_model_direct_still_works(mock_db_cls, mock_direct_cls, 
     result = resolver.resolve("TestPlace", mode="direct")
     assert isinstance(result, ResolverResult)
     mock_direct_cls.return_value.resolve.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "name", ["Finland", "Oakland", "North Carolina", "Trinidad and Tobago"]
+)
+def test_exact_auto(mock_db, name):
+    with patch("geo_resolver.resolver.PlaceDB", return_value=mock_db):
+        place = mock_db.search_places.return_value[0]
+        place.name = name
+        resolver = GeoResolver(
+            mode="auto", adapter=_make_adapter_mock(*_search_then_finalize())
+        )
+        assert resolver.resolve(name).geometry.equals(place.geometry)
+        resolver._llm.adapter.chat_completion.assert_not_called()
+        resolver.resolve("Manhattan excluding Central Park")
+        assert resolver._llm.adapter.chat_completion.called
+
+
+def test_recover_invalid(mock_db):
+    search, finish = _search_then_finalize()
+    invalid = make_adapter_response(
+        tool_calls=[dict(id="bad", name="finalize", arguments={"geometry_id": "g999"})]
+    )
+    with patch("geo_resolver.resolver.PlaceDB", return_value=mock_db):
+        assert (
+            GeoResolver(adapter=_make_adapter_mock(search, invalid, finish))
+            .resolve("TestPlace")
+            .geometry.is_valid
+        )

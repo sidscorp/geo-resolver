@@ -18,7 +18,11 @@ app = FastAPI(title="GeoResolver API", lifespan=lifespan)
 
 _default_origins = ["http://localhost:5173"]
 _origins_env = os.environ.get("GEO_RESOLVER_CORS_ORIGINS")
-origins = [o.strip() for o in _origins_env.split(",") if o.strip()] if _origins_env else _default_origins
+origins = (
+    [o.strip() for o in _origins_env.split(",") if o.strip()]
+    if _origins_env
+    else _default_origins
+)
 
 app.add_middleware(
     CORSMiddleware,
@@ -28,3 +32,4 @@ app.add_middleware(
 )
 
 app.include_router(router)
+app.include_router(router, prefix="/v1")

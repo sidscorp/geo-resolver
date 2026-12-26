@@ -4,7 +4,6 @@ import os
 import sqlite3
 import threading
 import time
-from contextlib import contextmanager
 
 _DB_PATH = os.environ.get(
     "GEO_RESOLVER_USAGE_DB",
@@ -51,15 +50,27 @@ def log_request(
 ):
     """Log a single API request to SQLite."""
     conn = _get_conn()
+    if os.getenv("GEO_RESOLVER_RECORD_QUERIES") != "1":
+        query = ""
+    conn.execute(
+        "DELETE FROM requests WHERE timestamp < ?", (time.time() - 30 * 86400,)
+    )
     conn.execute(
         """INSERT INTO requests
            (timestamp, query, mode, model, prompt_tokens, completion_tokens,
             total_tokens, latency_s, status, error)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         (
-            time.time(), query, mode, model,
-            prompt_tokens, completion_tokens, total_tokens,
-            latency_s, status, error,
+            time.time(),
+            query,
+            mode,
+            model,
+            prompt_tokens,
+            completion_tokens,
+            total_tokens,
+            latency_s,
+            status,
+            "failed" if error else None,
         ),
     )
     conn.commit()
@@ -93,11 +104,6 @@ def get_stats(days: int = 30) -> dict:
         (cutoff,),
     ).fetchall()
 
-    recent = conn.execute(
-        """SELECT timestamp, query, model, total_tokens, latency_s, status
-           FROM requests ORDER BY id DESC LIMIT 20""",
-    ).fetchall()
-
     return {
         "period_days": days,
         "total_requests": row[0] or 0,
@@ -106,19 +112,5 @@ def get_stats(days: int = 30) -> dict:
         "total_tokens": row[3] or 0,
         "avg_latency_s": round(row[4], 2) if row[4] else 0,
         "errors": row[5] or 0,
-        "daily": [
-            {"date": d[0], "requests": d[1], "tokens": d[2] or 0}
-            for d in daily
-        ],
-        "recent": [
-            {
-                "timestamp": r[0],
-                "query": r[1],
-                "model": r[2],
-                "total_tokens": r[3] or 0,
-                "latency_s": round(r[4], 2) if r[4] else None,
-                "status": r[5],
-            }
-            for r in recent
-        ],
+        "daily": [{"date": d[0], "requests": d[1], "tokens": d[2] or 0} for d in daily],
     }
