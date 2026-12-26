@@ -34,6 +34,7 @@ _VALID_FEATURE_TABLES = frozenset(
     {"land_features", "water_features", "land_use_features"}
 )
 _VALID_COLUMNS = frozenset({"class", "subtype", "category"})
+_REGION_MATCH = "(upper(region) = $ctx OR ends_with(upper(region), '-' || $ctx))"
 
 # ISO 3166-1 alpha-2 plus Overture's additional codes (last line). A regional
 # pack must interpret a qualifier the same way as the global dataset.
@@ -274,7 +275,7 @@ class PlaceDB(Relations):
                 conditions.append("region = $ctx_region")
                 params["ctx_region"] = ctx_region
             if not ctx_country and not ctx_region and _two_letter_context(context):
-                conditions.append("(country = $ctx OR upper(region) = $ctx)")
+                conditions.append(f"(country = $ctx OR {_REGION_MATCH})")
                 params["ctx"] = context.upper()
             elif not ctx_country and not ctx_region:
                 conditions.append("(country ILIKE $ctx OR region ILIKE $ctx)")
@@ -645,7 +646,7 @@ class PlaceDB(Relations):
             conditions.append("country = $ctx")
             params["ctx"] = context.upper()
         elif context and _two_letter_context(context):
-            conditions.append("(country = $ctx OR upper(region) = $ctx OR upper(locality) = $ctx)")
+            conditions.append(f"(country = $ctx OR {_REGION_MATCH} OR upper(locality) = $ctx)")
             params["ctx"] = context.upper()
         elif context:
             conditions.append(

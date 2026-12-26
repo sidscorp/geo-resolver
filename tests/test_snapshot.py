@@ -61,13 +61,25 @@ def test_country_water_extent(tmp_path):
 
 
 def test_us_pack_respects_out_of_coverage_country_codes(tmp_db):
+    with duckdb.connect(str(tmp_db / "divisions.duckdb")) as con:
+        con.execute("""
+            INSERT INTO divisions VALUES
+            ('nj', 'Newark', NULL, 'locality', 'US', 'US-NJ', NULL, NULL),
+            ('ca', 'Newark', NULL, 'locality', 'US', 'US-CA', NULL, NULL)
+        """)
+        con.execute("""
+            INSERT INTO division_areas
+            SELECT 'nj', geom_wkb FROM division_areas WHERE division_id='d2'
+            UNION ALL SELECT 'ca', geom_wkb FROM division_areas WHERE division_id='d5'
+        """)
     target = tmp_db / "us"
     pack(tmp_db, target, "us")
     with GeoResolver(target, mode="direct") as r:
-        assert r.resolve("San Francisco, US-CA").source_ids == ["d5"]
+        assert r.resolve("Newark, NJ").source_ids == ["nj"]
+        assert r.resolve("Newark, US-CA").source_ids == ["ca"]
         for code in ("CA", "ca", "XK"):
             with pytest.raises(NoMatch):
-                r.resolve(f"San Francisco, {code}")
+                r.resolve(f"Newark, {code}")
 
 
 @pytest.mark.parametrize("preset", ["us", "lite"])
