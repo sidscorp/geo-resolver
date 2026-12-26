@@ -130,6 +130,8 @@ geo-resolve resolve "Manhattan excluding Central Park" --mode auto
 | `GEO_RESOLVER_API_KEY` | API key for the LLM provider | — |
 | `GEO_RESOLVER_BASE_URL` | Base URL for the LLM API | — |
 | `GEO_RESOLVER_DATA_DIR` | Path to DuckDB data directory | `~/.geo-resolver/data` |
+| `GEO_DUCKDB_MEMORY_LIMIT` | Buffer memory **per open database** (e.g. `512MiB`). Budget separately for divisions, features, places and Python geometry memory. | DuckDB default |
+| `GEO_DUCKDB_THREADS` | Worker threads per database (e.g. `2` on a small host) | DuckDB default |
 | `GEO_RESOLVER_CORS_ORIGINS` | Comma-separated CORS origins for the API | `http://localhost:5173` |
 
 ## Web API

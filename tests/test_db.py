@@ -8,6 +8,19 @@ from shapely import wkb
 from geo_resolver.db import PlaceDB
 
 
+def test_database_resource_limits(tmp_db, monkeypatch):
+    monkeypatch.setenv("GEO_DUCKDB_MEMORY_LIMIT", "512MiB")
+    monkeypatch.setenv("GEO_DUCKDB_THREADS", "2")
+    db = PlaceDB(tmp_db)
+    try:
+        for con in (db.con, db.features_con, db.places_con):
+            assert con.execute(
+                "SELECT current_setting('threads'), current_setting('memory_limit')"
+            ).fetchone() == (2, "512.0 MiB")
+    finally:
+        db.close()
+
+
 @pytest.fixture
 def tmp_db(tmp_path):
     """Build minimal DuckDB databases that mirror the real schema."""

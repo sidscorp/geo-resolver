@@ -53,6 +53,22 @@ def _fetch(connection, sql, params=None, *, one=False):
 from .relations import Relations
 
 
+def _open_database(path):
+    # Each file has its own buffer manager, even within one resolver.
+    config = {}
+    if limit := os.getenv("GEO_DUCKDB_MEMORY_LIMIT"):
+        config["memory_limit"] = limit
+    if threads := os.getenv("GEO_DUCKDB_THREADS"):
+        config["threads"] = int(threads)
+    connection = duckdb.connect(path, read_only=True, config=config)
+    try:
+        connection.execute("INSTALL spatial; LOAD spatial;")
+    except Exception:
+        connection.close()
+        raise
+    return connection
+
+
 class PlaceDB(Relations):
     """Read-only interface to the Overture Maps DuckDB databases.
 
@@ -75,8 +91,7 @@ class PlaceDB(Relations):
                 "Run: geo-resolve download-data && geo-resolve build-db\n"
                 "Or set GEO_RESOLVER_DATA_DIR to the correct data directory."
             )
-        self.con = duckdb.connect(db_path, read_only=True)
-        self.con.execute("INSTALL spatial; LOAD spatial;")
+        self.con = _open_database(db_path)
 
         self.columns = {row[0] for row in _fetch(self.con, "DESCRIBE divisions")}
         self.extra = ", ".join(
@@ -86,15 +101,13 @@ class PlaceDB(Relations):
         features_path = os.path.join(data_dir, "features.duckdb")
         self.features_con = None
         if os.path.exists(features_path):
-            self.features_con = duckdb.connect(features_path, read_only=True)
-            self.features_con.execute("INSTALL spatial; LOAD spatial;")
+            self.features_con = _open_database(features_path)
             logger.info("Loaded features database")
 
         places_path = os.path.join(data_dir, "places.duckdb")
         self.places_con = None
         if os.path.exists(places_path):
-            self.places_con = duckdb.connect(places_path, read_only=True)
-            self.places_con.execute("INSTALL spatial; LOAD spatial;")
+            self.places_con = _open_database(places_path)
             logger.info("Loaded places database")
 
         self.normalized = set()
