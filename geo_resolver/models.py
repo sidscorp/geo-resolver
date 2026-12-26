@@ -22,6 +22,7 @@ class Place:
 
     wikidata: str | None = None
     parent_id: str | None = None
+    local_name: str | None = None
 
     def to_dict(self) -> dict:
         d = {
@@ -63,6 +64,7 @@ class Feature:
     wikidata: str | None = None
     elevation: int | None = None
     centroid: tuple[float, float] | None = None
+    local_name: str | None = None
 
     def to_dict(self) -> dict:
         d = {

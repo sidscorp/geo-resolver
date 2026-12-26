@@ -10,6 +10,7 @@ the best match.
 
 import logging
 import re
+import unicodedata
 from .db import PlaceDB
 from .models import ResolverResult, Feature
 from .tools import POI_BUFFER_KM
@@ -90,6 +91,14 @@ _DIRECTION_MAP = {
 }
 
 
+def _exact_name(item, query):
+    key = unicodedata.normalize("NFC", query).casefold()
+    return any(
+        unicodedata.normalize("NFC", name).casefold() == key
+        for name in (item.name, item.local_name) if name
+    )
+
+
 def _score_place(place, query: str = ""):
     """Score a Place for ranking. Higher = better.
 
@@ -137,7 +146,7 @@ def _score_place(place, query: str = ""):
             score += min(math.log10(area * 1e4) * 0.5, 2.0)
 
     # Exact name match bonus
-    if query and place.name.lower() == query.lower():
+    if query and _exact_name(place, query):
         score += 3.0
 
     return score
@@ -172,7 +181,7 @@ def _score_feature(feature, query: str = "", source_hints: dict | None = None):
     if query:
         query_lower = query.lower()
         name_lower = feature.name.lower()
-        if name_lower == query_lower:
+        if _exact_name(feature, query):
             score += 3.0
         elif query_lower in name_lower:
             # Partial match: "Yellowstone" in "Yellowstone National Park"
@@ -356,7 +365,7 @@ class DirectResolver:
 
         if exact:
             candidates = [
-                c for c in candidates if c[1].name.casefold() == name.casefold()
+                c for c in candidates if _exact_name(c[1], name)
             ]
         if not candidates:
             _emit({"type": "search", "message": f"No results found for '{name}'"})
@@ -377,7 +386,7 @@ class DirectResolver:
                 **source_node(item),
                 "score": round(score, 3),
                 "reason": "exact"
-                if item.name.casefold() == name.casefold()
+                if _exact_name(item, name)
                 else "substring",
             }
             for _, item, score in candidates[:limit]
@@ -387,7 +396,7 @@ class DirectResolver:
             and len(candidates) > 1
             and (
                 candidates[0][2] - candidates[1][2] <= 2
-                or all(c[1].name.casefold() == name.casefold() for c in candidates[:2])
+                or all(_exact_name(c[1], name) for c in candidates[:2])
             )
         ):
             raise Ambiguous(ranked)

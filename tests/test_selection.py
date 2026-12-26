@@ -8,6 +8,23 @@ from geo_resolver.models import replay
 from geo_resolver.tools import ToolExecutor
 
 
+def test_local_name_with_english_display(tmp_db):
+    with duckdb.connect(str(tmp_db / "divisions.duckdb")) as con:
+        con.execute("""
+            INSERT INTO divisions VALUES
+            ('de', 'Deutschland', 'Germany', 'country', 'DE', NULL, NULL, NULL),
+            ('by', 'Bayern', 'Bavaria', 'region', 'DE', 'DE-BY', NULL, NULL)
+        """)
+        con.execute("INSERT INTO division_areas SELECT 'by', geom_wkb FROM division_areas WHERE division_id='d2'")
+    with GeoResolver(tmp_db, mode="direct") as r:
+        result = r.resolve("Bayern, Germany")
+        assert result.source_ids == ["by"]
+        assert result.alternatives[0]["name"] == "Bavaria"
+        assert result.alternatives[0]["reason"] == "exact"
+        with pytest.raises(NoMatch):
+            r.resolve("Bayer, Germany")
+
+
 def test_country_code_filters_features(tmp_db):
     with duckdb.connect(str(tmp_db / "divisions.duckdb")) as con:
         con.execute("""

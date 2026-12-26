@@ -265,7 +265,7 @@ class PlaceDB(Relations):
 
         query = f"""
             SELECT id, COALESCE(name_en, name) as display_name, subtype, country, region,
-                   population, prominence, {self.extra}
+                   population, prominence, {self.extra}, d.name
             FROM divisions d
             WHERE {where}
             ORDER BY
@@ -362,6 +362,7 @@ class PlaceDB(Relations):
                     prominence=row[6],
                     parent_id=row[7],
                     wikidata=row[8],
+                    local_name=row[9],
                     centroid=centroid,
                 )
             )
@@ -421,7 +422,7 @@ class PlaceDB(Relations):
 
         query = f"""
             SELECT id, COALESCE(name_en, name) as display_name,
-                   {class_column}, geom_wkb, geom_type{extra_cols}
+                   {class_column}, geom_wkb, geom_type{extra_cols}, name
             FROM {table}
             WHERE {where}
             ORDER BY
@@ -526,6 +527,7 @@ class PlaceDB(Relations):
                     geom_type=row[4],
                     wikidata=wikidata,
                     elevation=elevation,
+                    local_name=row[-1],
                     centroid=centroid,
                 )
             )
@@ -629,7 +631,7 @@ class PlaceDB(Relations):
 
         query = f"""
             SELECT id, COALESCE(name_en, name) as display_name,
-                   category, geom_wkb, confidence, country, region, locality
+                   category, geom_wkb, confidence, country, region, locality, name
             FROM places
             WHERE {where}
             ORDER BY
@@ -702,6 +704,7 @@ class PlaceDB(Relations):
                     country=row[5],
                     region=row[6],
                     locality=row[7],
+                    local_name=row[8],
                     centroid=centroid,
                 )
             )
