@@ -510,7 +510,9 @@ class GeoResolver(BatchMixin):
                     query,
                     on_step=on_step,
                     verbose=verbose,
-                    exact_only=needs_llm,
+                    # Explicit selections replay the direct candidate search,
+                    # including modifiers on names containing operators.
+                    exact_only=needs_llm and options.get("selection") is None,
                     **options,
                 )
                 if result is not None:

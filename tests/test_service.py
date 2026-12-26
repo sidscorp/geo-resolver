@@ -112,6 +112,11 @@ def test_mcp(tmp_db):
             SELECT 's' || i, geom_wkb FROM range(1, 7) AS t(i), division_areas
             WHERE division_id = 'd5'
         """)
+        con.execute("""
+            INSERT INTO divisions VALUES
+            ('tt', 'Trinidad and Tobago', NULL, 'country', 'TT', NULL, NULL, NULL)
+        """)
+        con.execute("INSERT INTO division_areas SELECT 'tt', geom_wkb FROM division_areas WHERE division_id='d2'")
 
     async def check():
         params = StdioServerParameters(
@@ -149,6 +154,15 @@ def test_mcp(tmp_db):
                 assert chosen["properties"]["source_ids"] == ["s6"]
             invalid = await call("resolve", query=query, mode="llm", context="California")
             assert invalid["code"] == "invalid_request"
+            scoped = dict(query="Northern Trinidad and Tobago", context="TT")
+            listed = await call("candidates", **scoped)
+            candidate, = listed["candidates"]
+            selection = [candidate["source"], candidate["id"]]
+            direct = await call("resolve", mode="direct", selection=selection, **scoped)
+            auto = await call("resolve", mode="auto", selection=selection, **scoped)
+            assert auto["properties"]["source_ids"] == ["tt"]
+            assert auto["properties"]["provenance"]["op"] == "directional_subset"
+            assert auto["geometry"] == direct["geometry"]
             data = await call("resolve", query="Georgia", strict=False)
             assert (await call("geometry", handle=data["handle"]))["chunk"]
 
