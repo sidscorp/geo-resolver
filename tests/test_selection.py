@@ -75,6 +75,16 @@ def test_two_letter_locality_context(tmp_db):
             r.resolve("Lake Merritt", context="Ho")
 
 
+def test_context_skips_higher_ranked_division_without_geometry(tmp_db):
+    with duckdb.connect(str(tmp_db / "divisions.duckdb")) as con:
+        con.execute("""
+            INSERT INTO divisions VALUES
+            ('missing', 'San Francisco', NULL, 'locality', 'US', 'US-CA', 0, 99)
+        """)
+    with GeoResolver(tmp_db, mode="direct") as r:
+        assert r.db._resolve_context_geom("San Francisco") == r.db.area("d5")
+
+
 def test_water_only_dataset(tmp_db):
     with duckdb.connect(str(tmp_db / "features.duckdb")) as con:
         con.execute("DROP TABLE land_features; DROP TABLE land_use_features")
