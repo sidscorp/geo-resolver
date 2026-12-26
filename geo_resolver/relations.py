@@ -93,6 +93,8 @@ class Relations:
         if source not in tables or relation not in ("covers", "intersects"):
             raise ValueError("Unsupported relation")
         table, column = tables[source]
+        if source != "poi" and table not in self.feature_tables:
+            raise FileNotFoundError("Missing feature table")
         return page(
             self,
             self.places_con if source == "poi" else self.features_con,

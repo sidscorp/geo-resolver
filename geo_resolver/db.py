@@ -100,8 +100,10 @@ class PlaceDB(Relations):
         )
         features_path = os.path.join(data_dir, "features.duckdb")
         self.features_con = None
+        self.feature_tables = set()
         if os.path.exists(features_path):
             self.features_con = _open_database(features_path)
+            self.feature_tables = {row[0] for row in _fetch(self.features_con, "SHOW TABLES")}
             logger.info("Loaded features database")
 
         places_path = os.path.join(data_dir, "places.duckdb")
@@ -433,7 +435,7 @@ class PlaceDB(Relations):
         if class_column not in _VALID_COLUMNS:
             raise ValueError(f"Invalid column name: {class_column!r}")
 
-        if self.features_con is None:
+        if table not in self.feature_tables:
             return []
 
         context_geom = self._resolve_context_geom(context) if context else None

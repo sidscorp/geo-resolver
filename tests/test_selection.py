@@ -8,6 +8,18 @@ from geo_resolver.models import replay
 from geo_resolver.tools import ToolExecutor
 
 
+def test_water_only_dataset(tmp_db):
+    with duckdb.connect(str(tmp_db / "features.duckdb")) as con:
+        con.execute("DROP TABLE land_features; DROP TABLE land_use_features")
+    with GeoResolver(tmp_db, mode="auto") as r:
+        assert r.resolve("Lake Merritt").source_ids == ["wf1"]
+        assert r.resolve("California").source_ids == ["d1"]
+        with pytest.raises(NoMatch):
+            r.resolve("Golden Gate Park")
+        with pytest.raises(FileNotFoundError):
+            r.db.within("d1", "park")
+
+
 def test_selection(tmp_db):
     with duckdb.connect(str(tmp_db / "divisions.duckdb")) as con:
         con.execute(
