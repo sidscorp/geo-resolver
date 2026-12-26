@@ -41,6 +41,10 @@ def _has_non_ascii(text: str) -> bool:
     return any(ch > "\x7f" for ch in text)
 
 
+def _country_code(context):
+    return len(context) == 2 and context.isascii() and context.isalpha()
+
+
 def _fetch(connection, sql, params=None, *, one=False):
     cursor = connection.cursor()
     try:
@@ -152,7 +156,7 @@ class PlaceDB(Relations):
         return "(lower(name) = lower($exact_name) OR lower(name_en) = lower($exact_name))"
 
     def _resolve_context(self, context: str) -> tuple[str | None, str | None]:
-        if len(context) == 2 and context.isascii() and context.isalpha():
+        if _country_code(context):
             return context.upper(), None
         row = _fetch(
             self.con,
@@ -184,6 +188,17 @@ class PlaceDB(Relations):
         corresponding area geometry, and returns its WKB bytes.
         Results use the configured entity cache.
         """
+        if _country_code(context):
+            row = _fetch(
+                self.con,
+                """SELECT a.geom_wkb FROM divisions d
+                   JOIN division_areas a ON a.division_id = d.id
+                   WHERE d.subtype = 'country' AND d.country = ?
+                   ORDER BY d.prominence DESC NULLS LAST, d.id LIMIT 1""",
+                [context.upper()],
+                one=True,
+            )
+            return bytes(row[0]) if row and row[0] else None
         row = _fetch(
             self.con,
             """
@@ -439,6 +454,8 @@ class PlaceDB(Relations):
             return []
 
         context_geom = self._resolve_context_geom(context) if context else None
+        if context and _country_code(context) and context_geom is None:
+            return []
 
         # Same legacy probe staging as divisions (see search_places).
         raw_cond = self.exact_probe(table)
@@ -599,7 +616,10 @@ class PlaceDB(Relations):
             conditions.append("category = $category")
             params["category"] = category
 
-        if context:
+        if context and _country_code(context):
+            conditions.append("country = $ctx")
+            params["ctx"] = context.upper()
+        elif context:
             conditions.append(
                 "(country ILIKE $ctx OR region ILIKE $ctx OR locality ILIKE $ctx)"
             )

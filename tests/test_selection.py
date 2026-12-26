@@ -8,6 +8,26 @@ from geo_resolver.models import replay
 from geo_resolver.tools import ToolExecutor
 
 
+def test_country_code_filters_features(tmp_db):
+    with duckdb.connect(str(tmp_db / "divisions.duckdb")) as con:
+        con.execute("""
+            INSERT INTO divisions VALUES
+            ('us', 'United States', NULL, 'country', 'US', NULL, NULL, NULL),
+            ('gb', 'United Kingdom', NULL, 'country', 'GB', NULL, NULL, NULL)
+        """)
+        con.execute("""
+            INSERT INTO division_areas
+            SELECT 'us', geom_wkb FROM division_areas WHERE division_id='d1'
+            UNION ALL SELECT 'gb', geom_wkb FROM division_areas WHERE division_id='d2'
+        """)
+    with GeoResolver(tmp_db, mode="direct") as r:
+        for query in ("Lake Merritt", "Mount Diablo", "Golden Gate Park", "Exploratorium"):
+            assert r.resolve(query, context="us").source_ids
+            for country in ("GB", "ZZ"):
+                with pytest.raises(NoMatch):
+                    r.resolve(query, context=country)
+
+
 def test_water_only_dataset(tmp_db):
     with duckdb.connect(str(tmp_db / "features.duckdb")) as con:
         con.execute("DROP TABLE land_features; DROP TABLE land_use_features")
