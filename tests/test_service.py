@@ -101,6 +101,17 @@ def test_mcp(tmp_db):
             "INSERT INTO division_areas VALUES ('d3',?)",
             [Point(0, 0).buffer(1, quad_segs=500).wkb],
         )
+        con.execute("""
+            INSERT INTO divisions
+            SELECT 's' || i, 'Springfield', NULL, 'locality', 'US',
+                   CASE WHEN i = 6 THEN 'US-CA' ELSE 'US-GA' END, 100, 10-i
+            FROM range(1, 7) AS t(i)
+        """)
+        con.execute("""
+            INSERT INTO division_areas
+            SELECT 's' || i, geom_wkb FROM range(1, 7) AS t(i), division_areas
+            WHERE division_id = 'd5'
+        """)
 
     async def check():
         params = StdioServerParameters(
@@ -124,6 +135,20 @@ def test_mcp(tmp_db):
                 "resolve", query="Georgia", selection=[state["source"], state["id"]]
             )
             assert chosen["properties"]["source_ids"] == ["d2"]
+            query = "Springfield"
+            filtered = await call("candidates", query=query, context="California")
+            candidate, = filtered["candidates"]
+            selection = [candidate["source"], candidate["id"]]
+            assert selection == ["division", "s6"]
+            miss = await call("resolve", query=query, selection=selection)
+            assert miss["code"] == "no_match"
+            for mode in ("direct", "auto"):
+                chosen = await call(
+                    "resolve", query=query, mode=mode, context="California", selection=selection
+                )
+                assert chosen["properties"]["source_ids"] == ["s6"]
+            invalid = await call("resolve", query=query, mode="llm", context="California")
+            assert invalid["code"] == "invalid_request"
             data = await call("resolve", query="Georgia", strict=False)
             assert (await call("geometry", handle=data["handle"]))["chunk"]
 

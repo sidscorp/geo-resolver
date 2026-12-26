@@ -55,6 +55,7 @@ handle starting at offset 0, then follow `next_offset` until it reaches `length`
 and join the chunks before parsing the GeoJSON. Leave strict mode enabled to
 inspect ambiguous matches first. To choose a candidate, repeat the query with
 `"selection": ["division", "<candidate id>"]` using its source and ID.
+If you supplied `context` to `candidates`, repeat it in `resolve` with direct or auto mode.
 For a private service, pass its HTTPS origin and
 set `GEO_SERVICE_KEY` in the client process environment.
 

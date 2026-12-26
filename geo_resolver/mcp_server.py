@@ -19,12 +19,15 @@ def server(resolver, limit=32000):
         mode: str = "direct",
         strict: bool = True,
         selection: tuple[str, str] | None = None,
+        context: str | None = None,
     ) -> dict[str, Any]:
-        """Resolve, retrying ambiguity with selection=[source, id]. Large results use handles."""
+        """Resolve using the same query and context as candidates, with selection=[source, id]."""
+        if mode == "llm" and (context is not None or selection is not None):
+            return {"code": "invalid_request"}
         options = {"strict": strict} if mode == "direct" else {}
+        if context is not None:
+            options["context"] = context
         if selection is not None:
-            if mode == "llm":
-                return {"code": "invalid_request"}
             options["selection"] = selection
         try:
             result = resolver.resolve(query, mode=mode, **options)
