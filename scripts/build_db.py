@@ -3,7 +3,8 @@
 
 import argparse
 
-from geo_resolver.data.build import BUILDERS
+from geo_resolver.data.build import BUILDERS, DATA_DIR, build
+from geo_resolver.data.download import DEFAULT_RELEASE
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Build DuckDB databases from parquet files")
@@ -11,11 +12,9 @@ if __name__ == "__main__":
         "--source", nargs="+", choices=list(BUILDERS.keys()),
         help="Sources to build (default: divisions)",
     )
+    parser.add_argument("--release", default=DEFAULT_RELEASE)
     args = parser.parse_args()
 
-    sources = args.source if args.source else ["divisions"]
-    for source in sources:
-        print(f"\n=== Building {source} ===")
-        BUILDERS[source]()
-
-    print("\nDone!")
+    # Published snapshots always require divisions from the same release.
+    sources = list(dict.fromkeys(["divisions", *(args.source or [])]))
+    print(build(DATA_DIR, args.release, sources))
