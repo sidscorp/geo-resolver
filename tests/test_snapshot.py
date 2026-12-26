@@ -60,6 +60,16 @@ def test_country_water_extent(tmp_path):
             assert [feature.id for feature in matches] == ["inside"]
 
 
+def test_us_pack_respects_out_of_coverage_country_codes(tmp_db):
+    target = tmp_db / "us"
+    pack(tmp_db, target, "us")
+    with GeoResolver(target, mode="direct") as r:
+        assert r.resolve("San Francisco, US-CA").source_ids == ["d5"]
+        for code in ("CA", "ca", "XK"):
+            with pytest.raises(NoMatch):
+                r.resolve(f"San Francisco, {code}")
+
+
 @pytest.mark.parametrize("preset", ["us", "lite"])
 def test_pack(tmp_db, preset):
     out = tmp_db / "pack"

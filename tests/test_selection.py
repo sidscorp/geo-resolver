@@ -53,7 +53,7 @@ def test_country_code_filters_features(tmp_db):
     with GeoResolver(tmp_db, mode="direct") as r:
         for query in ("Lake Merritt", "Mount Diablo", "Golden Gate Park", "Exploratorium"):
             assert r.resolve(query, context="us").source_ids
-            for country in ("GB", "ZZ"):
+            for country in ("GB", "ZZ", "CA"):
                 with pytest.raises(NoMatch):
                     r.resolve(query, context=country)
 

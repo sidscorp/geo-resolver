@@ -35,6 +35,22 @@ _VALID_FEATURE_TABLES = frozenset(
 )
 _VALID_COLUMNS = frozenset({"class", "subtype", "category"})
 
+# ISO 3166-1 alpha-2 plus Overture's additional codes (last line). A regional
+# pack must interpret a qualifier the same way as the global dataset.
+_COUNTRY_CODES = frozenset("""
+AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ
+BL BM BN BO BQ BR BS BT BV BW BY BZ CA CC CD CF CG CH CI CK CL CM CN CO CR
+CU CV CW CX CY CZ DE DJ DK DM DO DZ EC EE EG EH ER ES ET FI FJ FK FM FO FR
+GA GB GD GE GF GG GH GI GL GM GN GP GQ GR GS GT GU GW GY HK HM HN HR HT HU
+ID IE IL IM IN IO IQ IR IS IT JE JM JO JP KE KG KH KI KM KN KP KR KW KY KZ
+LA LB LC LI LK LR LS LT LU LV LY MA MC MD ME MF MG MH MK ML MM MN MO MP MQ
+MR MS MT MU MV MW MX MY MZ NA NC NE NF NG NI NL NO NP NR NU NZ OM PA PE PF
+PG PH PK PL PM PN PR PS PT PW PY QA RE RO RS RU RW SA SB SC SD SE SG SH SI
+SJ SK SL SM SN SO SR SS ST SV SX SY SZ TC TD TF TG TH TJ TK TL TM TN TO TR
+TT TV TW TZ UA UG UM US UY UZ VA VC VE VG VI VN VU WF WS YE YT ZA ZM ZW
+CP XA XB XC XD XE XG XH XI XJ XK XL XM XN XO XP XQ XR XS XT XU XW XX XY XZ
+""".split())
+
 
 def _has_non_ascii(text: str) -> bool:
     """True if *text* contains any codepoint above ASCII."""
@@ -98,11 +114,6 @@ class PlaceDB(Relations):
         self.con = _open_database(db_path)
         self.has_territories = ("country_territories",) in _fetch(self.con, "SHOW TABLES")
 
-        # Regional datasets may have children but no country polygon.
-        self.country_codes = {
-            row[0] for row in _fetch(self.con, "SELECT DISTINCT country FROM divisions")
-            if row[0]
-        }
         self.columns = {row[0] for row in _fetch(self.con, "DESCRIBE divisions")}
         self.extra = ", ".join(
             "d." + c if c in self.columns else "NULL"
@@ -162,7 +173,7 @@ class PlaceDB(Relations):
         return "(lower(name) = lower($exact_name) OR lower(name_en) = lower($exact_name))"
 
     def _resolve_context(self, context: str) -> tuple[str | None, str | None]:
-        if context.upper() in self.country_codes:
+        if context.upper() in _COUNTRY_CODES:
             return context.upper(), None
         row = _fetch(
             self.con,
@@ -195,7 +206,7 @@ class PlaceDB(Relations):
         Results use the configured entity cache.
         """
         predicate = "(lower(d.name) = lower($ctx) OR lower(d.name_en) = lower($ctx))"
-        if context.upper() in self.country_codes:
+        if context.upper() in _COUNTRY_CODES:
             predicate = "d.subtype = 'country' AND d.country = upper($ctx)"
 
         geometry = "a.geom_wkb"
@@ -263,7 +274,7 @@ class PlaceDB(Relations):
                 conditions.append("region = $ctx_region")
                 params["ctx_region"] = ctx_region
             if not ctx_country and not ctx_region and _two_letter_context(context):
-                conditions.append("(upper(region) = $ctx OR ends_with(upper(region), '-' || $ctx))")
+                conditions.append("(country = $ctx OR upper(region) = $ctx)")
                 params["ctx"] = context.upper()
             elif not ctx_country and not ctx_region:
                 conditions.append("(country ILIKE $ctx OR region ILIKE $ctx)")
@@ -630,7 +641,7 @@ class PlaceDB(Relations):
             conditions.append("category = $category")
             params["category"] = category
 
-        if context and context.upper() in self.country_codes:
+        if context and context.upper() in _COUNTRY_CODES:
             conditions.append("country = $ctx")
             params["ctx"] = context.upper()
         elif context and _two_letter_context(context):

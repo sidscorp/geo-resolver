@@ -231,6 +231,8 @@ Extents above 30° after longitude unwrapping, pole crossings and radii above
 Use `resolver.resolve('Georgia', mode='direct', context='US', strict=True,
 candidate_limit=5)` or `selection=('division', id)` within the candidate window.
 CLI equivalents: `--strict`, `--context US`, `--selection division ID` and `--policy primary`.
+Two-letter country codes take precedence even outside a regional pack's coverage.
+For example, use `CA` for Canada and `California` or `US-CA` for the US state in division searches.
 Water searches use Overture's territorial boundary for country contexts when available.
 Older databases use the land boundary. Rebuild divisions from the full division area
 download to include offshore waters.
