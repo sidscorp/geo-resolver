@@ -96,6 +96,7 @@ class PlaceDB(Relations):
                 "Or set GEO_RESOLVER_DATA_DIR to the correct data directory."
             )
         self.con = _open_database(db_path)
+        self.has_territories = ("country_territories",) in _fetch(self.con, "SHOW TABLES")
 
         # Regional datasets may have children but no country polygon.
         self.country_codes = {
@@ -186,36 +187,35 @@ class PlaceDB(Relations):
         return country, region
 
     @cached
-    def _resolve_context_geom(self, context: str) -> bytes | None:
+    def _resolve_context_geom(self, context: str, *, water: bool = False) -> bytes | None:
         """Resolve a context string to a WKB geometry for spatial filtering.
 
         Looks up the context in the divisions table, retrieves the
         corresponding area geometry, and returns its WKB bytes.
         Results use the configured entity cache.
         """
+        predicate = "(lower(d.name) = lower($ctx) OR lower(d.name_en) = lower($ctx))"
         if context.upper() in self.country_codes:
-            row = _fetch(
-                self.con,
-                """SELECT a.geom_wkb FROM divisions d
-                   JOIN division_areas a ON a.division_id = d.id
-                   WHERE d.subtype = 'country' AND d.country = ?
-                   ORDER BY d.prominence DESC NULLS LAST, d.id LIMIT 1""",
-                [context.upper()],
-                one=True,
-            )
-            return bytes(row[0]) if row and row[0] else None
+            predicate = "d.subtype = 'country' AND d.country = upper($ctx)"
+
+        geometry = "a.geom_wkb"
+        territory_join = ""
+        if water and self.has_territories:
+            territory_join = "LEFT JOIN country_territories t ON t.division_id = d.id"
+            geometry = "coalesce(t.geom_wkb, a.geom_wkb)"
         row = _fetch(
             self.con,
-            """
-            SELECT a.geom_wkb
+            f"""
+            SELECT {geometry}
             FROM divisions d
-            JOIN division_areas a ON a.division_id = d.id
-            WHERE (lower(d.name) = lower($ctx) OR lower(d.name_en) = lower($ctx))
+            LEFT JOIN division_areas a ON a.division_id = d.id
+            {territory_join}
+            WHERE {predicate} AND {geometry} IS NOT NULL
             ORDER BY CASE d.subtype
                 WHEN 'locality' THEN 0 WHEN 'localadmin' THEN 1
                 WHEN 'county' THEN 2 WHEN 'region' THEN 3
                 WHEN 'country' THEN 4 ELSE 5 END,
-                d.prominence DESC NULLS LAST
+                d.prominence DESC NULLS LAST, d.id
             LIMIT 1
         """,
             {"ctx": context},
@@ -462,9 +462,13 @@ class PlaceDB(Relations):
         if table not in self.feature_tables:
             return []
 
-        context_geom = self._resolve_context_geom(context) if context else None
-        if context and _two_letter_context(context) and context_geom is None:
-            return []
+        context_geom = None
+        if context:
+            context_geom = self._resolve_context_geom(
+                context, water=self.has_territories and table == "water_features"
+            )
+            if _two_letter_context(context) and context_geom is None:
+                return []
 
         # Same legacy probe staging as divisions (see search_places).
         raw_cond = self.exact_probe(table)

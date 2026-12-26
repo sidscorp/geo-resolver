@@ -2,7 +2,7 @@ import pytest
 import duckdb
 from tests.test_db import tmp_db
 from geo_resolver.data.snapshot import active, install, pack, metadata
-from geo_resolver.data.build import build
+from geo_resolver.data.build import build, build_divisions, build_features
 from geo_resolver.data.download import raw_dir, DEFAULT_RELEASE
 from geo_resolver import GeoResolver
 from geo_resolver.errors import NoMatch
@@ -27,6 +27,37 @@ def test_build(tmp_path):
     assert metadata(active(tmp_path)) == info
     with GeoResolver(tmp_path, mode="direct") as r:
         assert r.resolve("Test").source_ids == ["x"]
+
+
+def test_country_water_extent(tmp_path):
+    with duckdb.connect() as con:
+        con.execute("LOAD spatial")
+        con.execute(f"""
+            COPY (SELECT 'gb' id, {{'primary':'United Kingdom','common':{{'en':'United Kingdom'}}}} AS names,
+                         'country' subtype, 'GB' country, NULL region, 1 population,
+                         {{'prominence':1}} cartography, NULL parent_division_id, NULL wikidata)
+            TO '{tmp_path}/division.parquet' (FORMAT parquet)
+        """)
+        con.execute(f"""
+            COPY (SELECT 'gb' division_id, true is_land, false is_territorial,
+                         ST_MakeEnvelope(0,0,1,1) geometry
+                  UNION ALL SELECT 'gb', false, true, ST_MakeEnvelope(0,0,2,2))
+            TO '{tmp_path}/division_area.parquet' (FORMAT parquet)
+        """)
+        con.execute(f"""
+            COPY (SELECT id, {{'primary':'Bay','common':{{'en':'Bay'}}}} AS names, 'bay' AS class,
+                         NULL wikidata, ST_MakeEnvelope(x,0.5,x+0.1,0.6) geometry
+                  FROM (VALUES ('inside',1.5), ('outside',2.5)) AS features(id,x))
+            TO '{tmp_path}/water.parquet' (FORMAT parquet)
+        """)
+    build_divisions(tmp_path)
+    build_features(tmp_path)
+    with GeoResolver(tmp_path, mode="direct") as r:
+        assert r.resolve("United Kingdom").geometry.bounds == (0, 0, 1, 1)
+        assert r.db.reverse_geocode(0.5, 1.5) is None
+        for context in ("GB", "United Kingdom"):
+            matches = r.db.search_water_features("Bay", context=context)
+            assert [feature.id for feature in matches] == ["inside"]
 
 
 @pytest.mark.parametrize("preset", ["us", "lite"])

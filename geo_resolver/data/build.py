@@ -72,12 +72,13 @@ def build_divisions(directory):
     con.execute("CREATE INDEX idx_div_prominence ON divisions(prominence)")
 
     logger.info("Importing division areas (land only)...")
+    areas = _source(con, division_area_path)
     con.execute(f"""
         CREATE TABLE division_areas AS
         SELECT
             division_id,
             ST_XMin(geometry) AS xmin, ST_XMax(geometry) AS xmax, ST_YMin(geometry) AS ymin, ST_YMax(geometry) AS ymax, ST_AsWKB(geometry) as geom_wkb
-        FROM {_source(con, division_area_path)}
+        FROM {areas}
         WHERE is_land = true
     """)
     count = con.execute("SELECT count(*) FROM division_areas").fetchone()[0]
@@ -85,6 +86,17 @@ def build_divisions(directory):
 
     logger.info("Creating area indexes...")
     con.execute("CREATE INDEX idx_area_divid ON division_areas(division_id)")
+
+    # Overture can supply a distinct territorial boundary for coastal countries.
+    fields = {row[0] for row in con.execute(f"DESCRIBE SELECT * FROM {areas}").fetchall()}
+    if "is_territorial" in fields:
+        con.execute(f"""
+            CREATE TABLE country_territories AS
+            SELECT division_id, ST_AsWKB(geometry) AS geom_wkb
+            FROM {areas}
+            WHERE is_territorial AND NOT coalesce(is_land, false)
+              AND division_id IN (SELECT id FROM divisions WHERE subtype = 'country')
+        """)
 
     db_size = os.path.getsize(db_path) / (1024 * 1024)
     logger.info("Database: %s (%.0f MB)", db_path, db_size)

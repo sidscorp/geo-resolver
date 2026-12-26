@@ -231,6 +231,9 @@ Extents above 30° after longitude unwrapping, pole crossings and radii above
 Use `resolver.resolve('Georgia', mode='direct', context='US', strict=True,
 candidate_limit=5)` or `selection=('division', id)` within the candidate window.
 CLI equivalents: `--strict`, `--context US`, `--selection division ID` and `--policy primary`.
+Water searches use Overture's territorial boundary for country contexts when available.
+Older databases use the land boundary. Rebuild divisions from the full division area
+download to include offshore waters.
 Strict selection raises `Ambiguous` for two exact names or scores within two
 points. Rankings are heuristics, not probabilities. Inspect `.alternatives`;
 `.provenance` includes only selected inputs. Use `geo_resolver.models.replay(tree,
