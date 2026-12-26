@@ -137,6 +137,8 @@ class PlaceDB(Relations):
         return "(lower(name) = lower($exact_name) OR lower(name_en) = lower($exact_name))"
 
     def _resolve_context(self, context: str) -> tuple[str | None, str | None]:
+        if len(context) == 2 and context.isascii() and context.isalpha():
+            return context.upper(), None
         row = _fetch(
             self.con,
             """

@@ -302,8 +302,19 @@ class DirectResolver:
                 ),
             )
 
-        # Simple entity lookup
-        result = search(query.strip(), _emit, steps)
+        # Preserve literal names containing commas before trying "city, region".
+        name, comma, region = query.strip().rpartition(",")
+        if comma and name.strip() and region.strip() and context is None:
+            result = search(query.strip(), _emit, steps, exact=True)
+            if result is None:
+                result = search(
+                    name.strip(), _emit, steps, context=region.strip(),
+                    divisions_only=True, exact=True,
+                )
+                if result is not None:
+                    result.query = query
+        else:
+            result = search(query.strip(), _emit, steps)
         if result is None:
             raise NoMatch(f"Could not resolve '{query}' — no matching geometries found")
         return result
@@ -316,6 +327,7 @@ class DirectResolver:
         *,
         exact=False,
         default_buffer=True,
+        divisions_only=False,
         context=None,
         strict=False,
         selection=None,
@@ -325,7 +337,6 @@ class DirectResolver:
         if steps is None:
             steps = []
         candidates = []
-        source_hints = _get_source_hints(name)
 
         # Search divisions
         places = self.db.search_places(name, context=context, limit=max(limit, 5))
@@ -340,54 +351,8 @@ class DirectResolver:
                 }
             )
 
-        # Search land features
-        land = self.db.search_land_features(name, context=context, limit=max(limit, 5))
-        for f in land:
-            if f.geometry is not None:
-                candidates.append(("feature", f, _score_feature(f, name, source_hints)))
-        if land:
-            _emit(
-                {
-                    "type": "search",
-                    "message": f"Searched land features: {len(land)} results",
-                }
-            )
-
-        # Search water features
-        water = self.db.search_water_features(
-            name, context=context, limit=max(limit, 5)
-        )
-        for f in water:
-            if f.geometry is not None:
-                candidates.append(("feature", f, _score_feature(f, name, source_hints)))
-        if water:
-            _emit(
-                {
-                    "type": "search",
-                    "message": f"Searched water features: {len(water)} results",
-                }
-            )
-
-        # Search land use
-        land_use = self.db.search_land_use(name, context=context, limit=max(limit, 5))
-        for f in land_use:
-            if f.geometry is not None:
-                candidates.append(("feature", f, _score_feature(f, name, source_hints)))
-        if land_use:
-            _emit(
-                {
-                    "type": "search",
-                    "message": f"Searched land use: {len(land_use)} results",
-                }
-            )
-
-        # Search POIs
-        pois = self.db.search_pois(name, context=context, limit=max(limit, 5))
-        for f in pois:
-            if f.geometry is not None:
-                candidates.append(("feature", f, _score_feature(f, name, source_hints)))
-        if pois:
-            _emit({"type": "search", "message": f"Searched POIs: {len(pois)} results"})
+        if not divisions_only:
+            candidates.extend(self._feature_candidates(name, context, limit, _emit))
 
         if exact:
             candidates = [
@@ -448,3 +413,57 @@ class DirectResolver:
         return ResolverResult(
             query=name, geometry=geom, steps=steps, provenance=node, alternatives=ranked
         )
+
+    def _feature_candidates(self, name, context, limit, _emit):
+        candidates = []
+        source_hints = _get_source_hints(name)
+        # Search land features
+        land = self.db.search_land_features(name, context=context, limit=max(limit, 5))
+        for f in land:
+            if f.geometry is not None:
+                candidates.append(("feature", f, _score_feature(f, name, source_hints)))
+        if land:
+            _emit(
+                {
+                    "type": "search",
+                    "message": f"Searched land features: {len(land)} results",
+                }
+            )
+
+        # Search water features
+        water = self.db.search_water_features(
+            name, context=context, limit=max(limit, 5)
+        )
+        for f in water:
+            if f.geometry is not None:
+                candidates.append(("feature", f, _score_feature(f, name, source_hints)))
+        if water:
+            _emit(
+                {
+                    "type": "search",
+                    "message": f"Searched water features: {len(water)} results",
+                }
+            )
+
+        # Search land use
+        land_use = self.db.search_land_use(name, context=context, limit=max(limit, 5))
+        for f in land_use:
+            if f.geometry is not None:
+                candidates.append(("feature", f, _score_feature(f, name, source_hints)))
+        if land_use:
+            _emit(
+                {
+                    "type": "search",
+                    "message": f"Searched land use: {len(land_use)} results",
+                }
+            )
+
+        # Search POIs
+        pois = self.db.search_pois(name, context=context, limit=max(limit, 5))
+        for f in pois:
+            if f.geometry is not None:
+                candidates.append(("feature", f, _score_feature(f, name, source_hints)))
+        if pois:
+            _emit({"type": "search", "message": f"Searched POIs: {len(pois)} results"})
+
+        return candidates

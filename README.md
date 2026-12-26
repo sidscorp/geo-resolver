@@ -11,7 +11,52 @@ Natural language to GeoJSON boundary resolver. Describe a geographic region in p
 - **Streaming API** — real-time step-by-step progress via Server-Sent Events
 - **Multi-provider LLM** — works with any OpenAI-compatible API (OpenAI, OpenRouter, Ollama, etc.)
 
-## Installation
+## Get a polygon from the hosted API
+
+Use Python 3.10+ and a fresh virtual environment. From a checkout of this
+branch, install the HTTP client and optional MCP server.
+
+```bash
+python -m pip install '.[remote,mcp]'
+geo-resolve resolve "San Francisco" --mode direct --endpoint https://georesolver.snambiar.com --output sf.geojson
+```
+
+The hosted service receives your query and supplies the data. Direct mode
+uses geographic lookups without model calls. For example, qualify a division
+by country code (`Georgia, US`) or region (`San Francisco, California`).
+
+```python
+from geo_resolver import RemoteGeoResolver
+
+with RemoteGeoResolver("https://georesolver.snambiar.com") as client:
+    result = client.resolve("San Francisco", mode="direct")
+    print(result.geometry.geom_type, result.source_ids, result.dataset)
+    result.save("sf.geojson")
+```
+
+For an MCP client that supports stdio, use the absolute path printed by
+`which geo-resolve` as the command if the virtual environment is outside
+the client's PATH.
+
+```json
+{
+  "mcpServers": {
+    "geo": {
+      "command": "geo-resolve",
+      "args": ["mcp", "--endpoint", "https://georesolver.snambiar.com"]
+    }
+  }
+}
+```
+
+Ask the agent to call `resolve` with `{"query":"San Francisco","mode":"direct","strict":false}`
+and report the source IDs. For a large result, read `geometry` with the returned
+handle starting at offset 0, then follow `next_offset` until it reaches `length`
+and join the chunks before parsing the GeoJSON. Leave strict mode enabled to
+inspect ambiguous matches first. For a private service, pass its origin and
+set `GEO_SERVICE_KEY` in the client process environment.
+
+## Local installation
 
 ```bash
 pip install .  # from this checkout; use .[openai], .[anthropic] or .[google] for LLMs

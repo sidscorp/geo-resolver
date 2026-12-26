@@ -19,6 +19,12 @@ def test_selection(tmp_db):
         assert len(err.value.candidates) == 2
         assert r.resolve("Georgia", selection=("division", "d2")).source_ids == ["d2"]
         assert r.resolve("Georgia", context="US").source_ids == ["d2"]
+        state = r.resolve("Georgia, US", mode="auto", strict=True)
+        assert state.query == "Georgia, US"
+        assert state.source_ids == ["d2"]
+        assert r.resolve("San Francisco, California").source_ids == ["d5"]
+        with pytest.raises(NoMatch):
+            r.resolve("Georgia, FR")
         assert r.reverse_geocode(37.75, -122.4)["id"] == "d5"
         assert r.reverse_geocode(32, -124)["id"] == "d1"
         with pytest.raises(ValueError):
